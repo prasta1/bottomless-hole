@@ -9,6 +9,7 @@ import {
   QueryRecord,
   TopEntry,
   NewDomain,
+  Bucket,
   DomainDetail as DomainDetailData,
 } from "./api";
 
@@ -128,7 +129,9 @@ export default function App() {
         />
       </section>
 
-      {stats && stats.series.length > 0 && <MiniChart series={stats.series} />}
+      {stats && stats.series.length > 0 && (
+        <MiniChart series={stats.series} range={range} />
+      )}
 
       <div className="grid">
         <TopList
@@ -163,24 +166,100 @@ function Card({ label, value }: { label: string; value: string }) {
   );
 }
 
-function MiniChart({ series }: { series: StatsResponse["series"] }) {
+// evenly-spaced tick indices (always including first and last) for the time axis.
+function axisTicks(n: number, count = 6): Set<number> {
+  const ticks = new Set<number>();
+  if (n <= 0) return ticks;
+  const step = Math.max(1, Math.floor((n - 1) / (count - 1)));
+  for (let i = 0; i < n; i += step) ticks.add(i);
+  ticks.add(n - 1);
+  return ticks;
+}
+
+function MiniChart({
+  series,
+  range = "720h",
+}: {
+  series: Bucket[];
+  range?: string;
+}) {
+  const [mode, setMode] = useState<"bar" | "line">("bar");
   const max = Math.max(...series.map((b) => b.total), 1);
+  // 24h uses hourly buckets → show the hour; longer ranges are daily → show the date.
+  const intraday = range === "24h";
+  const fmt = (t: number) => {
+    const d = new Date(t * 1000);
+    return intraday
+      ? d.toLocaleTimeString([], { hour: "numeric" })
+      : d.toLocaleDateString([], { month: "numeric", day: "numeric" });
+  };
+  const ticks = axisTicks(series.length);
+
   return (
     <section className="chart">
-      <h2>Activity</h2>
-      <div className="bars">
-        {series.map((b, i) => (
-          <div className="bar-col" key={i} title={`${b.total} total / ${b.blocked} blocked`}>
-            <div className="bar total" style={{ height: `${(b.total / max) * 100}%` }}>
-              <div
-                className="bar blocked"
-                style={{ height: `${(b.blocked / Math.max(b.total, 1)) * 100}%` }}
-              />
+      <div className="panel-head">
+        <h2>Activity</h2>
+        <div className="range-select">
+          <button
+            className={mode === "bar" ? "range active" : "range"}
+            onClick={() => setMode("bar")}
+          >
+            Bars
+          </button>
+          <button
+            className={mode === "line" ? "range active" : "range"}
+            onClick={() => setMode("line")}
+          >
+            Line
+          </button>
+        </div>
+      </div>
+
+      {mode === "bar" ? (
+        <div className="bars">
+          {series.map((b, i) => (
+            <div
+              className="bar-col"
+              key={i}
+              title={`${fmt(b.time)} — ${b.total} total / ${b.blocked} blocked`}
+            >
+              <div className="bar total" style={{ height: `${(b.total / max) * 100}%` }}>
+                <div
+                  className="bar blocked"
+                  style={{ height: `${(b.blocked / Math.max(b.total, 1)) * 100}%` }}
+                />
+              </div>
             </div>
-          </div>
+          ))}
+        </div>
+      ) : (
+        <LineChart series={series} max={max} />
+      )}
+
+      <div className="axis">
+        {series.map((b, i) => (
+          <span className="tick" key={i}>
+            {ticks.has(i) ? fmt(b.time) : ""}
+          </span>
         ))}
       </div>
     </section>
+  );
+}
+
+// LineChart draws total (grey) and blocked (red) as SVG polylines. The viewBox is
+// stretched to fit; non-scaling-stroke keeps the lines a constant width.
+function LineChart({ series, max }: { series: Bucket[]; max: number }) {
+  const n = series.length;
+  const x = (i: number) => (n <= 1 ? 0 : (i / (n - 1)) * 100);
+  const y = (v: number) => 100 - (v / max) * 100;
+  const points = (key: "total" | "blocked") =>
+    series.map((b, i) => `${x(i)},${y(b[key])}`).join(" ");
+  return (
+    <svg className="linechart" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <polyline className="line total" points={points("total")} />
+      <polyline className="line blocked" points={points("blocked")} />
+    </svg>
   );
 }
 

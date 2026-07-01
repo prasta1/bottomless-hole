@@ -130,4 +130,15 @@ tr.blocked td { color: var(--danger); }
 a.btn { text-decoration: none; display: inline-block; }
 .export-btns { display: flex; gap: 8px; }
 
+.linechart { width: 100%; height: 120px; display: block; }
+.line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.line.total { stroke: var(--muted); }
+.line.blocked { stroke: var(--danger); }
+.axis { display: flex; margin-top: 6px; }
+.axis .tick {
+  flex: 1; min-width: 0; font-size: 10px; color: var(--muted);
+  text-align: center; white-space: nowrap; overflow: hidden;
+}
+.chart .panel-head { margin-bottom: 12px; }
+
 footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }
