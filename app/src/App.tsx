@@ -8,6 +8,7 @@ import {
   Rule,
   QueryRecord,
   TopEntry,
+  DomainDetail as DomainDetailData,
 } from "./api";
 
 /** Turn an ISO 3166-1 alpha-2 country code (e.g. "US") into its flag emoji. */
@@ -34,6 +35,7 @@ export default function App() {
   const [tops, setTops] = useState<Toplists | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState("24h");
+  const [selected, setSelected] = useState<string | null>(null); // domain drill-down
   const rangeLabel = RANGES.find((r) => r.value === range)?.label ?? "24h";
 
   const refresh = useCallback(async () => {
@@ -120,15 +122,23 @@ export default function App() {
       {stats && stats.series.length > 0 && <MiniChart series={stats.series} />}
 
       <div className="grid">
-        <TopList title="Top blocked domains" entries={tops?.top_blocked} />
+        <TopList
+          title="Top blocked domains"
+          entries={tops?.top_blocked}
+          onSelect={setSelected}
+        />
         <TopList title="Top clients" entries={tops?.top_clients} />
       </div>
 
       <RulesPanel />
       <BlocklistsPanel />
-      <QueryLog />
+      <QueryLog onSelect={setSelected} />
 
       <footer>v{status?.version ?? "?"} · local DNS ad sinkhole</footer>
+
+      {selected && (
+        <DomainDetail name={selected} onClose={() => setSelected(null)} />
+      )}
     </div>
   );
 }
@@ -163,7 +173,15 @@ function MiniChart({ series }: { series: StatsResponse["series"] }) {
   );
 }
 
-function TopList({ title, entries }: { title: string; entries?: TopEntry[] }) {
+function TopList({
+  title,
+  entries,
+  onSelect,
+}: {
+  title: string;
+  entries?: TopEntry[];
+  onSelect?: (name: string) => void;
+}) {
   return (
     <section className="panel">
       <h2>{title}</h2>
@@ -173,7 +191,10 @@ function TopList({ title, entries }: { title: string; entries?: TopEntry[] }) {
         <ol className="toplist">
           {entries.map((e) => (
             <li key={e.key}>
-              <span className="mono">
+              <span
+                className={onSelect ? "mono clickable" : "mono"}
+                onClick={onSelect ? () => onSelect(e.key) : undefined}
+              >
                 {e.country_code && (
                   <span className="flag" title={e.country}>
                     {flagEmoji(e.country_code)}{" "}
@@ -321,13 +342,14 @@ function BlocklistsPanel() {
   );
 }
 
-function QueryLog() {
+function QueryLog({ onSelect }: { onSelect?: (name: string) => void }) {
   const [rows, setRows] = useState<QueryRecord[]>([]);
+  const [q, setQ] = useState("");
 
   useEffect(() => {
     const load = async () => {
       try {
-        setRows(await api.queries(50));
+        setRows(await api.queries(50, q));
       } catch {
         /* ignore */
       }
@@ -335,19 +357,32 @@ function QueryLog() {
     load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
-  }, []);
+  }, [q]);
 
   return (
     <section className="panel">
-      <h2>Recent queries</h2>
+      <div className="panel-head">
+        <h2>Recent queries</h2>
+        <input
+          className="search"
+          placeholder="Search domain…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
       {rows.length === 0 ? (
-        <p className="empty">No queries yet.</p>
+        <p className="empty">{q ? "No matching queries." : "No queries yet."}</p>
       ) : (
         <table className="querylog">
           <tbody>
             {rows.map((r, i) => (
               <tr key={i} className={r.Blocked ? "blocked" : ""}>
-                <td className="mono">{r.Name}</td>
+                <td
+                  className={onSelect ? "mono clickable" : "mono"}
+                  onClick={onSelect ? () => onSelect(r.Name) : undefined}
+                >
+                  {r.Name}
+                </td>
                 <td>{r.QType}</td>
                 <td>{r.Client}</td>
                 <td>{r.Blocked ? `blocked (${r.Reason})` : "allowed"}</td>
@@ -357,5 +392,75 @@ function QueryLog() {
         </table>
       )}
     </section>
+  );
+}
+
+// DomainDetail is the drill-down overlay: a domain's totals, per-day history,
+// server country, and recent hits. Opened by clicking a domain anywhere.
+function DomainDetail({ name, onClose }: { name: string; onClose: () => void }) {
+  const [data, setData] = useState<DomainDetailData | null>(null);
+  const [err, setErr] = useState(false);
+
+  useEffect(() => {
+    setData(null);
+    setErr(false);
+    api.domain(name).then(setData).catch(() => setErr(true));
+  }, [name]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head">
+          <h2 className="mono">
+            {data?.country_code && (
+              <span className="flag" title={data.country}>
+                {flagEmoji(data.country_code)}{" "}
+              </span>
+            )}
+            {name}
+          </h2>
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        {err ? (
+          <p className="empty">Couldn't load domain details.</p>
+        ) : !data ? (
+          <p className="empty">Loading…</p>
+        ) : (
+          <>
+            <section className="cards">
+              <Card label="Queries (30d)" value={data.total.toLocaleString()} />
+              <Card label="Blocked (30d)" value={data.blocked.toLocaleString()} />
+              <Card
+                label="Country"
+                value={
+                  data.country
+                    ? `${flagEmoji(data.country_code)} ${data.country}`
+                    : "—"
+                }
+              />
+            </section>
+            {data.series.length > 0 && <MiniChart series={data.series} />}
+            <h3>Recent hits</h3>
+            {data.recent.length === 0 ? (
+              <p className="empty">No recent hits.</p>
+            ) : (
+              <table className="querylog">
+                <tbody>
+                  {data.recent.map((r, i) => (
+                    <tr key={i} className={r.Blocked ? "blocked" : ""}>
+                      <td>{new Date(r.Time).toLocaleString()}</td>
+                      <td>{r.QType}</td>
+                      <td>{r.Blocked ? `blocked (${r.Reason})` : "allowed"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </div>
+    </div>
   );
 }

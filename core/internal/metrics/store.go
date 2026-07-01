@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (no cgo)
@@ -188,6 +189,87 @@ func (s *Store) Recent(limit int) ([]QueryRecord, error) {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanQueries(rows)
+}
+
+// Search returns recent queries whose domain contains q (case-insensitive
+// substring), newest first. An empty q behaves like Recent.
+func (s *Store) Search(q string, limit int) ([]QueryRecord, error) {
+	rows, err := s.db.Query(
+		`SELECT ts, client, name, qtype, blocked, reason FROM queries
+		 WHERE name LIKE ? ESCAPE '\' ORDER BY id DESC LIMIT ?`, "%"+likeEscape(q)+"%", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanQueries(rows)
+}
+
+// DomainRecent returns the most recent raw queries for a single domain.
+func (s *Store) DomainRecent(name string, limit int) ([]QueryRecord, error) {
+	rows, err := s.db.Query(
+		`SELECT ts, client, name, qtype, blocked, reason FROM queries
+		 WHERE name = ? ORDER BY id DESC LIMIT ?`, name, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanQueries(rows)
+}
+
+// DomainStats returns per-day counts for a single domain over the window (rollups
+// for past days plus the recent raw log) and the totals.
+func (s *Store) DomainStats(name string, window time.Duration) (total, blocked int64, series []Bucket, err error) {
+	rollupFrom, rawFrom, ok := s.splitPoint(window)
+	if ok {
+		rows, e := s.db.Query(
+			`SELECT day, queries, blocked FROM daily_domain_stats WHERE name = ? AND day >= ? ORDER BY day`,
+			name, rollupFrom)
+		if e != nil {
+			return 0, 0, nil, e
+		}
+		for rows.Next() {
+			var b Bucket
+			if e := rows.Scan(&b.Time, &b.Total, &b.Blocked); e != nil {
+				rows.Close()
+				return 0, 0, nil, e
+			}
+			series = append(series, b)
+		}
+		rows.Close()
+		if e := rows.Err(); e != nil {
+			return 0, 0, nil, e
+		}
+	} else {
+		rawFrom = time.Now().Add(-window).Unix()
+	}
+	raw, e := s.db.Query(
+		`SELECT (ts/?)*?, COUNT(*), COALESCE(SUM(blocked),0)
+		 FROM queries WHERE name = ? AND ts >= ? GROUP BY 1 ORDER BY 1`,
+		secondsPerDay, secondsPerDay, name, rawFrom)
+	if e != nil {
+		return 0, 0, nil, e
+	}
+	defer raw.Close()
+	for raw.Next() {
+		var b Bucket
+		if e := raw.Scan(&b.Time, &b.Total, &b.Blocked); e != nil {
+			return 0, 0, nil, e
+		}
+		series = append(series, b)
+	}
+	if e := raw.Err(); e != nil {
+		return 0, 0, nil, e
+	}
+	for _, b := range series {
+		total += b.Total
+		blocked += b.Blocked
+	}
+	return total, blocked, series, nil
+}
+
+// scanQueries reads a query-log result set (ts, client, name, qtype, blocked, reason).
+func scanQueries(rows *sql.Rows) ([]QueryRecord, error) {
 	var out []QueryRecord
 	for rows.Next() {
 		var (
@@ -203,6 +285,11 @@ func (s *Store) Recent(limit int) ([]QueryRecord, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// likeEscape escapes LIKE wildcards in user input (used with ESCAPE '\').
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 // TimeSeries returns per-bucket total/blocked counts over window, bucketed by step.

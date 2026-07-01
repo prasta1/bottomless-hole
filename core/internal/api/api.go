@@ -52,6 +52,7 @@ func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.E
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/stats", s.handleStats)
 	mux.HandleFunc("GET /api/queries", s.handleQueries)
+	mux.HandleFunc("GET /api/domain", s.handleDomain)
 	mux.HandleFunc("GET /api/toplists", s.handleToplists)
 	mux.HandleFunc("GET /api/blocklists", s.handleBlocklists)
 	mux.HandleFunc("POST /api/blocklists/update", s.handleBlocklistUpdate)
@@ -73,8 +74,8 @@ func (s *Server) Shutdown(ctx context.Context) error { return s.http.Shutdown(ct
 
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]any{
-		"version":        s.version,
-		"paused":         s.dns.Paused(),
+		"version":              s.version,
+		"paused":               s.dns.Paused(),
 		"blocked_domain_count": s.engine.BlockedCount(),
 	})
 }
@@ -96,12 +97,54 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
 	limit := intParam(r, "limit", 100)
-	recs, err := s.store.Recent(limit)
+	var (
+		recs []metrics.QueryRecord
+		err  error
+	)
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		recs, err = s.store.Search(q, limit)
+	} else {
+		recs, err = s.store.Recent(limit)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, orEmpty(recs))
+}
+
+// handleDomain returns a single domain's history: totals, per-day series, recent
+// hits, and (if known) the country its server sits in.
+func (s *Server) handleDomain(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		http.Error(w, "name required", http.StatusBadRequest)
+		return
+	}
+	window := windowParam(r, 30*24*time.Hour)
+	total, blocked, series, err := s.store.DomainStats(name, window)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	recent, err := s.store.DomainRecent(name, 20)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	resp := map[string]any{
+		"name":    name,
+		"total":   total,
+		"blocked": blocked,
+		"series":  orEmpty(series),
+		"recent":  orEmpty(recent),
+	}
+	if s.geo != nil {
+		if loc, ok := s.geo.Lookup(name); ok {
+			resp["country"], resp["country_code"] = loc.Name, loc.Code
+		}
+	}
+	writeJSON(w, resp)
 }
 
 func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {

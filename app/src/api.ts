@@ -21,6 +21,16 @@ export interface Bucket {
   blocked: number;
 }
 
+export interface DomainDetail {
+  name: string;
+  total: number;
+  blocked: number;
+  country?: string;
+  country_code?: string;
+  series: Bucket[];
+  recent: QueryRecord[];
+}
+
 export interface StatsResponse {
   summary: Summary;
   series: Bucket[];
@@ -84,8 +94,14 @@ export const api = {
   stats: (window = "24h") => get<StatsResponse>(`/api/stats?window=${window}`),
   // The daemon marshals empty Go slices as JSON `null`, so coalesce to [] here
   // to keep the array contract these callers rely on (avoids `null.length` crashes).
-  queries: async (limit = 100) =>
-    (await get<QueryRecord[] | null>(`/api/queries?limit=${limit}`)) ?? [],
+  queries: async (limit = 100, q = "") =>
+    (await get<QueryRecord[] | null>(
+      `/api/queries?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ""}`
+    )) ?? [],
+  domain: (name: string, window = "720h") =>
+    get<DomainDetail>(
+      `/api/domain?name=${encodeURIComponent(name)}&window=${window}`
+    ),
   toplists: (window = "24h") => get<Toplists>(`/api/toplists?window=${window}`),
   blocklists: async () =>
     (await get<SourceStatus[] | null>("/api/blocklists")) ?? [],
