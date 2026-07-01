@@ -255,11 +255,12 @@ func (s *Server) handleRulesAdd(w http.ResponseWriter, r *http.Request) {
 	if body.Kind == "block" {
 		kind = blocklist.KindBlock
 	}
-	if strings.TrimSpace(body.Pattern) == "" {
+	pattern := normalizeRulePattern(body.Pattern)
+	if pattern == "" {
 		http.Error(w, "pattern required", http.StatusBadRequest)
 		return
 	}
-	rule, err := s.rules.Add(kind, strings.TrimSpace(body.Pattern))
+	rule, err := s.rules.Add(kind, pattern)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -405,6 +406,34 @@ func intParam(r *http.Request, name string, def int) int {
 		}
 	}
 	return def
+}
+
+// normalizeRulePattern turns user input into a bare-domain pattern: it strips a
+// URL scheme, path, userinfo, and port — the common result of pasting a full URL
+// like "https://e.example.com/" — while leaving *.wildcard and /regex/ patterns
+// untouched. Returns "" when there is no host part.
+func normalizeRulePattern(p string) string {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "/") && strings.HasSuffix(p, "/") && len(p) > 2 {
+		return p // regex, used verbatim
+	}
+	if i := strings.Index(p, "://"); i >= 0 {
+		p = p[i+3:] // drop scheme
+	}
+	if i := strings.IndexAny(p, "/?#"); i >= 0 {
+		p = p[:i] // drop path/query/fragment
+	}
+	wild := ""
+	if strings.HasPrefix(p, "*.") {
+		wild, p = "*.", p[2:] // preserve wildcard prefix
+	}
+	if i := strings.LastIndexByte(p, '@'); i >= 0 {
+		p = p[i+1:] // drop userinfo
+	}
+	if i := strings.IndexByte(p, ':'); i >= 0 {
+		p = p[:i] // drop port
+	}
+	return wild + strings.ToLower(strings.TrimSuffix(p, "."))
 }
 
 func seriesStep(window time.Duration) time.Duration {
