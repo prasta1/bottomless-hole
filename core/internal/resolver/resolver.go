@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/prasta1/bottomlesshole/core/internal/bootstrap"
 )
 
 // Resolver forwards queries to one of several DoH endpoints and caches answers.
@@ -36,9 +38,11 @@ func New(endpoints []string, cacheSize int) *Resolver {
 	}
 	return &Resolver{
 		endpoints: endpoints,
-		client:    &http.Client{Timeout: 5 * time.Second},
-		cache:     make(map[string]cacheEntry, cacheSize),
-		limit:     cacheSize,
+		// Resolve DoH endpoint hostnames via bootstrap DNS, not the system
+		// resolver (which is this daemon once system DNS points here).
+		client: bootstrap.HTTPClient(5 * time.Second),
+		cache:  make(map[string]cacheEntry, cacheSize),
+		limit:  cacheSize,
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prasta1/bottomlesshole/core/internal/bootstrap"
 	"github.com/prasta1/bottomlesshole/core/internal/config"
 )
 
@@ -40,7 +41,9 @@ func NewUpdater(engine *Engine, cfg config.BlocklistsConfig) *Updater {
 		engine:   engine,
 		sources:  cfg.Sources,
 		interval: cfg.UpdateInterval,
-		client:   &http.Client{Timeout: 60 * time.Second},
+		// Fetch source hostnames via bootstrap DNS, not the system resolver
+		// (which is this daemon once system DNS points here).
+		client: bootstrap.HTTPClient(60 * time.Second),
 	}
 }
 
