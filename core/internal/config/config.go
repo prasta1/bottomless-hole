@@ -40,8 +40,8 @@ type APIConfig struct {
 }
 
 type BlocklistsConfig struct {
-	UpdateInterval time.Duration    `yaml:"update_interval"`
-	CacheDir       string           `yaml:"cache_dir"`
+	UpdateInterval time.Duration     `yaml:"update_interval"`
+	CacheDir       string            `yaml:"cache_dir"`
 	Sources        []BlocklistSource `yaml:"sources"`
 }
 
@@ -54,8 +54,9 @@ type BlocklistSource struct {
 }
 
 type StorageConfig struct {
-	DBPath         string        `yaml:"db_path"`
-	QueryRetention time.Duration `yaml:"query_retention"`
+	DBPath           string        `yaml:"db_path"`
+	QueryRetention   time.Duration `yaml:"query_retention"`   // raw query log
+	HistoryRetention time.Duration `yaml:"history_retention"` // daily rollups (long-range trends)
 }
 
 // Load reads and validates a YAML config file, applying defaults.
@@ -104,6 +105,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Storage.QueryRetention == 0 {
 		c.Storage.QueryRetention = 7 * 24 * time.Hour
+	}
+	if c.Storage.HistoryRetention == 0 {
+		c.Storage.HistoryRetention = 90 * 24 * time.Hour
 	}
 	if c.Geo.DBPath == "" {
 		c.Geo.DBPath = "./data/geoip/dbip-country-lite.mmdb"

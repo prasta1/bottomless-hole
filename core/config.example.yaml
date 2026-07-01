@@ -46,8 +46,11 @@ blocklists:
 storage:
   # SQLite database for the query log and metrics.
   db_path: "./data/bottomlesshole.db"
-  # Query-log retention. Older rows are pruned on a timer.
+  # Raw query-log retention (full detail). Older rows are pruned on a timer.
   query_retention: "168h" # 7 days
+  # Daily-rollup retention, backing the 30/60-day trend charts. Rollups are tiny
+  # (a few hundred rows/day), so this can be long without bloating the database.
+  history_retention: "2160h" # 90 days
 
 geo:
   # Local IP->country database (DB-IP Country Lite, MMDB format) used to show

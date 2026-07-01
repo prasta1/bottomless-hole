@@ -49,7 +49,7 @@ func main() {
 	}
 
 	// Metrics store.
-	store, err := metrics.Open(cfg.Storage.DBPath, cfg.Storage.QueryRetention)
+	store, err := metrics.Open(cfg.Storage.DBPath, cfg.Storage.QueryRetention, cfg.Storage.HistoryRetention)
 	if err != nil {
 		slog.Error("open metrics store", "err", err)
 		os.Exit(1)
@@ -83,7 +83,7 @@ func main() {
 
 	// Background workers.
 	go updater.Run(ctx)
-	go pruneLoop(ctx, store)
+	go maintenanceLoop(ctx, store)
 	go func() {
 		if err := apiSrv.ListenAndServe(); err != nil && ctx.Err() == nil {
 			slog.Error("api server", "err", err)
@@ -108,8 +108,23 @@ func main() {
 	_ = apiSrv.Shutdown(shutCtx)
 }
 
-// pruneLoop periodically deletes query-log rows past the retention window.
-func pruneLoop(ctx context.Context, store *metrics.Store) {
+// maintenanceLoop rolls completed days into the daily rollup tables, then prunes
+// the raw query log and old rollups. It runs once at startup (so trend history is
+// available immediately) and hourly thereafter. Rollup runs before Prune so no
+// day is lost to pruning.
+func maintenanceLoop(ctx context.Context, store *metrics.Store) {
+	maintain := func() {
+		if err := store.Rollup(ctx); err != nil {
+			slog.Debug("rollup failed", "err", err)
+		}
+		if err := store.Prune(ctx); err != nil {
+			slog.Debug("prune failed", "err", err)
+		}
+		if err := store.PruneRollups(ctx); err != nil {
+			slog.Debug("prune rollups failed", "err", err)
+		}
+	}
+	maintain()
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
@@ -117,9 +132,7 @@ func pruneLoop(ctx context.Context, store *metrics.Store) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := store.Prune(ctx); err != nil {
-				slog.Debug("prune failed", "err", err)
-			}
+			maintain()
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (no cgo)
@@ -12,9 +13,13 @@ import (
 
 // Store wraps the SQLite query log.
 type Store struct {
-	db        *sql.DB
-	retention time.Duration
+	db               *sql.DB
+	retention        time.Duration // raw query-log retention
+	historyRetention time.Duration // daily-rollup retention (for long-range trends)
 }
+
+// secondsPerDay is the rollup bucket size; days are UTC-midnight unix timestamps.
+const secondsPerDay = 86400
 
 // QueryRecord is one logged DNS query.
 type QueryRecord struct {
@@ -26,8 +31,9 @@ type QueryRecord struct {
 	Reason  string
 }
 
-// Open opens (creating if needed) the SQLite database at path.
-func Open(path string, retention time.Duration) (*Store, error) {
+// Open opens (creating if needed) the SQLite database at path. retention bounds
+// the raw query log; historyRetention bounds the daily rollups used for trends.
+func Open(path string, retention, historyRetention time.Duration) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
@@ -36,7 +42,7 @@ func Open(path string, retention time.Duration) (*Store, error) {
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;`); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, retention: retention}
+	s := &Store{db: db, retention: retention, historyRetention: historyRetention}
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
@@ -57,6 +63,21 @@ func (s *Store) migrate() error {
 		CREATE INDEX IF NOT EXISTS idx_queries_ts ON queries(ts);
 		CREATE INDEX IF NOT EXISTS idx_queries_blocked ON queries(blocked);
 		CREATE INDEX IF NOT EXISTS idx_queries_name ON queries(name);
+
+		-- Daily rollups: per-day totals and per-day per-domain counts, so long-range
+		-- trends don't need the (short-lived) raw log. day = UTC-midnight unix ts.
+		CREATE TABLE IF NOT EXISTS daily_stats (
+			day     INTEGER PRIMARY KEY,   -- unix seconds at UTC midnight
+			total   INTEGER NOT NULL,
+			blocked INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS daily_domain_stats (
+			day     INTEGER NOT NULL,
+			name    TEXT    NOT NULL,
+			queries INTEGER NOT NULL,
+			blocked INTEGER NOT NULL,
+			PRIMARY KEY (day, name)
+		);
 	`)
 	return err
 }
@@ -86,14 +107,30 @@ type Stats struct {
 	SeriesLabel string  `json:"series_label"`
 }
 
-// Summary returns totals over the given window (e.g. last 24h).
+// Summary returns totals over the given window (e.g. last 24h). Long windows are
+// answered from daily rollups plus the recent raw log; short windows from raw.
 func (s *Store) Summary(window time.Duration) (Stats, error) {
 	since := time.Now().Add(-window).Unix()
 	var total, blocked int64
-	row := s.db.QueryRow(
-		`SELECT COUNT(*), COALESCE(SUM(blocked),0) FROM queries WHERE ts >= ?`, since)
-	if err := row.Scan(&total, &blocked); err != nil {
-		return Stats{}, err
+	if rollupFrom, rawFrom, ok := s.splitPoint(window); ok {
+		var rt, rb, qt, qb int64
+		if err := s.db.QueryRow(
+			`SELECT COALESCE(SUM(total),0), COALESCE(SUM(blocked),0) FROM daily_stats WHERE day >= ?`,
+			rollupFrom).Scan(&rt, &rb); err != nil {
+			return Stats{}, err
+		}
+		if err := s.db.QueryRow(
+			`SELECT COUNT(*), COALESCE(SUM(blocked),0) FROM queries WHERE ts >= ?`,
+			rawFrom).Scan(&qt, &qb); err != nil {
+			return Stats{}, err
+		}
+		total, blocked = rt+qt, rb+qb
+	} else {
+		row := s.db.QueryRow(
+			`SELECT COUNT(*), COALESCE(SUM(blocked),0) FROM queries WHERE ts >= ?`, since)
+		if err := row.Scan(&total, &blocked); err != nil {
+			return Stats{}, err
+		}
 	}
 	st := Stats{Total: total, Blocked: blocked, Since: since, SeriesLabel: window.String()}
 	if total > 0 {
@@ -108,8 +145,12 @@ type TopEntry struct {
 	Count int64  `json:"count"`
 }
 
-// TopBlocked returns the most-frequently-blocked domains in the window.
+// TopBlocked returns the most-frequently-blocked domains in the window. Long
+// windows merge rollup counts with the recent raw log; short windows use raw.
 func (s *Store) TopBlocked(window time.Duration, limit int) ([]TopEntry, error) {
+	if rollupFrom, rawFrom, ok := s.splitPoint(window); ok {
+		return s.topBlockedFromRollups(rollupFrom, rawFrom, limit)
+	}
 	return s.topBy("name", true, window, limit)
 }
 
@@ -171,8 +212,12 @@ type Bucket struct {
 	Blocked int64 `json:"blocked"`
 }
 
-// Series buckets queries over the window into fixed-size steps.
+// Series buckets queries over the window into fixed-size steps. Long windows use
+// daily rollups for past days plus the recent raw log; short windows use raw.
 func (s *Store) Series(window, step time.Duration) ([]Bucket, error) {
+	if rollupFrom, rawFrom, ok := s.splitPoint(window); ok {
+		return s.seriesFromRollups(rollupFrom, rawFrom)
+	}
 	since := time.Now().Add(-window).Unix()
 	stepSec := int64(step.Seconds())
 	if stepSec <= 0 {
@@ -202,4 +247,139 @@ func (s *Store) Prune(ctx context.Context) error {
 	cutoff := time.Now().Add(-s.retention).Unix()
 	_, err := s.db.ExecContext(ctx, `DELETE FROM queries WHERE ts < ?`, cutoff)
 	return err
+}
+
+// Rollup folds completed days (before today) from the raw query log into the
+// daily rollup tables. Idempotent — only days newer than the last rolled day are
+// added — so it's safe to run at startup and on a timer, before Prune removes raw
+// rows. Run it before Prune so no day is lost.
+func (s *Store) Rollup(ctx context.Context) error {
+	todayStart := (time.Now().Unix() / secondsPerDay) * secondsPerDay
+	var maxDay sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(day) FROM daily_stats`).Scan(&maxDay); err != nil {
+		return err
+	}
+	var from int64
+	if maxDay.Valid {
+		from = maxDay.Int64 + secondsPerDay // start of the first not-yet-rolled day
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT OR IGNORE INTO daily_stats (day, total, blocked)
+		SELECT (ts/?)*?, COUNT(*), COALESCE(SUM(blocked),0)
+		FROM queries WHERE ts >= ? AND ts < ? GROUP BY (ts/?)*?`,
+		secondsPerDay, secondsPerDay, from, todayStart, secondsPerDay, secondsPerDay); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR IGNORE INTO daily_domain_stats (day, name, queries, blocked)
+		SELECT (ts/?)*?, name, COUNT(*), COALESCE(SUM(blocked),0)
+		FROM queries WHERE ts >= ? AND ts < ? GROUP BY (ts/?)*?, name`,
+		secondsPerDay, secondsPerDay, from, todayStart, secondsPerDay, secondsPerDay)
+	return err
+}
+
+// PruneRollups deletes rollup rows older than the history-retention window.
+func (s *Store) PruneRollups(ctx context.Context) error {
+	cutoff := (time.Now().Add(-s.historyRetention).Unix() / secondsPerDay) * secondsPerDay
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM daily_stats WHERE day < ?`, cutoff); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM daily_domain_stats WHERE day < ?`, cutoff)
+	return err
+}
+
+// splitPoint decides how to answer a query over the given window. Within raw
+// retention it returns ok=false (use the full-resolution raw log). For longer
+// windows it returns the day-floored window start (for rollup reads) and the ts
+// from which the raw log is authoritative (rows after the last rolled day), so
+// rollups and raw combine with no gap and no double-counting.
+func (s *Store) splitPoint(window time.Duration) (rollupFrom, rawFrom int64, ok bool) {
+	if window <= s.retention {
+		return 0, 0, false
+	}
+	var maxDay sql.NullInt64
+	if err := s.db.QueryRow(`SELECT MAX(day) FROM daily_stats`).Scan(&maxDay); err != nil || !maxDay.Valid {
+		return 0, 0, false // no rollups yet — fall back to raw-only
+	}
+	windowStart := time.Now().Add(-window).Unix()
+	rollupFrom = (windowStart / secondsPerDay) * secondsPerDay
+	rawFrom = maxDay.Int64 + secondsPerDay
+	return rollupFrom, rawFrom, true
+}
+
+// seriesFromRollups returns daily buckets: past days from rollups, recent days
+// (on/after rawFrom) aggregated from the raw log.
+func (s *Store) seriesFromRollups(rollupFrom, rawFrom int64) ([]Bucket, error) {
+	var out []Bucket
+	rows, err := s.db.Query(`SELECT day, total, blocked FROM daily_stats WHERE day >= ? ORDER BY day`, rollupFrom)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var b Bucket
+		if err := rows.Scan(&b.Time, &b.Total, &b.Blocked); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	raw, err := s.db.Query(
+		`SELECT (ts/?)*? AS b, COUNT(*), COALESCE(SUM(blocked),0)
+		 FROM queries WHERE ts >= ? GROUP BY b ORDER BY b`,
+		secondsPerDay, secondsPerDay, rawFrom)
+	if err != nil {
+		return nil, err
+	}
+	defer raw.Close()
+	for raw.Next() {
+		var b Bucket
+		if err := raw.Scan(&b.Time, &b.Total, &b.Blocked); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, raw.Err()
+}
+
+// topBlockedFromRollups merges per-domain blocked counts from the rollups (past
+// days) and the recent raw log, then returns the top N.
+func (s *Store) topBlockedFromRollups(rollupFrom, rawFrom int64, limit int) ([]TopEntry, error) {
+	counts := make(map[string]int64)
+	add := func(query string, arg int64) error {
+		rows, err := s.db.Query(query, arg)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			var c int64
+			if err := rows.Scan(&name, &c); err != nil {
+				return err
+			}
+			counts[name] += c
+		}
+		return rows.Err()
+	}
+	if err := add(`SELECT name, SUM(blocked) FROM daily_domain_stats WHERE day >= ? GROUP BY name`, rollupFrom); err != nil {
+		return nil, err
+	}
+	if err := add(`SELECT name, COUNT(*) FROM queries WHERE ts >= ? AND blocked = 1 GROUP BY name`, rawFrom); err != nil {
+		return nil, err
+	}
+	out := make([]TopEntry, 0, len(counts))
+	for k, v := range counts {
+		if v > 0 { // drop domains that were only ever allowed
+			out = append(out, TopEntry{Key: k, Count: v})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }

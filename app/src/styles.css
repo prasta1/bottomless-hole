@@ -101,4 +101,12 @@ td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
 tr.disabled { opacity: 0.5; }
 tr.blocked td { color: var(--danger); }
 
+.header-right { display: flex; align-items: center; gap: 12px; }
+.range-select { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.range { background: var(--panel); color: var(--muted); border: none; border-right: 1px solid var(--border); padding: 6px 11px; font-size: 12px; cursor: pointer; }
+.range:last-child { border-right: none; }
+.range:hover { color: var(--text); }
+.range.active { background: rgba(46, 160, 67, 0.15); color: var(--accent); }
+.flag { font-size: 13px; }
+
 footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }

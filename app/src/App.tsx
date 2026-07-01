@@ -19,18 +19,29 @@ function flagEmoji(code?: string): string {
     .join("");
 }
 
+// Trend ranges. Values are Go durations the daemon parses; the long ranges
+// (30d/60d) are served from daily rollups rather than the raw query log.
+const RANGES = [
+  { label: "24h", value: "24h" },
+  { label: "7d", value: "168h" },
+  { label: "30d", value: "720h" },
+  { label: "60d", value: "1440h" },
+];
+
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [tops, setTops] = useState<Toplists | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [range, setRange] = useState("24h");
+  const rangeLabel = RANGES.find((r) => r.value === range)?.label ?? "24h";
 
   const refresh = useCallback(async () => {
     try {
       const [s, st, tp] = await Promise.all([
         api.status(),
-        api.stats(),
-        api.toplists(),
+        api.stats(range),
+        api.toplists(range),
       ]);
       setStatus(s);
       setStats(st);
@@ -41,7 +52,7 @@ export default function App() {
         "Can't reach the BottomlessHole daemon on 127.0.0.1:8353. Is it running?"
       );
     }
-  }, []);
+  }, [range]);
 
   useEffect(() => {
     refresh();
@@ -61,6 +72,17 @@ export default function App() {
       <header>
         <h1>🕳️ BottomlessHole</h1>
         <div className="header-right">
+          <div className="range-select">
+            {RANGES.map((r) => (
+              <button
+                key={r.value}
+                className={r.value === range ? "range active" : "range"}
+                onClick={() => setRange(r.value)}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
           {status && (
             <button
               className={status.paused ? "btn paused" : "btn active"}
@@ -76,11 +98,11 @@ export default function App() {
 
       <section className="cards">
         <Card
-          label="Queries (24h)"
+          label={`Queries (${rangeLabel})`}
           value={stats?.summary.total.toLocaleString() ?? "—"}
         />
         <Card
-          label="Blocked (24h)"
+          label={`Blocked (${rangeLabel})`}
           value={stats?.summary.blocked.toLocaleString() ?? "—"}
         />
         <Card
