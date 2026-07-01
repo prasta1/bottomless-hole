@@ -97,6 +97,16 @@ cd app && npm install && npm run tauri build   # outputs BottomlessHole.app + a 
 > extension layer, which is intentionally out of scope for the core daemon (see
 > `ARCHITECTURE.md` → "Cosmetic filtering").
 
+## Geolocation
+
+The dashboard shows which country each top blocked domain's server sits in. Blocked
+domains are sinkholed, so their real IP is resolved on demand and looked up in a local
+country database — no external geo API calls. Fetch/refresh the database with
+`scripts/fetch-geoip.sh` (it's optional; geolocation is silently disabled without it).
+
+IP-to-country data is © [DB-IP](https://db-ip.com), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Status
 
 Early scaffold. The Go core compiles and runs a working DNS sinkhole with metrics and an

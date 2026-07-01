@@ -16,6 +16,13 @@ type Config struct {
 	API        APIConfig        `yaml:"api"`
 	Blocklists BlocklistsConfig `yaml:"blocklists"`
 	Storage    StorageConfig    `yaml:"storage"`
+	Geo        GeoConfig        `yaml:"geo"`
+}
+
+// GeoConfig configures IP→country geolocation of blocked domains. Optional: if
+// the database is absent, geolocation is silently disabled.
+type GeoConfig struct {
+	DBPath string `yaml:"db_path"`
 }
 
 type DNSConfig struct {
@@ -97,6 +104,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Storage.QueryRetention == 0 {
 		c.Storage.QueryRetention = 7 * 24 * time.Hour
+	}
+	if c.Geo.DBPath == "" {
+		c.Geo.DBPath = "./data/geoip/dbip-country-lite.mmdb"
 	}
 }
 

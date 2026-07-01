@@ -22,6 +22,15 @@ if [[ ! -f "$PREFIX/config.yaml" ]]; then
   install -m 0644 "$REPO_ROOT/core/config.example.yaml" "$PREFIX/config.yaml"
 fi
 
+# Copy the geo database if it has been fetched (optional — geolocation degrades
+# gracefully without it). Refresh it any time with scripts/fetch-geoip.sh.
+GEO_SRC="$REPO_ROOT/core/data/geoip/dbip-country-lite.mmdb"
+if [[ -f "$GEO_SRC" ]]; then
+  echo "Installing geo database"
+  mkdir -p "$PREFIX/data/geoip"
+  install -m 0644 "$GEO_SRC" "$PREFIX/data/geoip/dbip-country-lite.mmdb"
+fi
+
 echo "Installing LaunchDaemon to $PLIST_DST"
 install -m 0644 "$PLIST_SRC" "$PLIST_DST"
 

@@ -17,6 +17,7 @@ import (
 	"github.com/prasta1/bottomlesshole/core/internal/blocklist"
 	"github.com/prasta1/bottomlesshole/core/internal/config"
 	"github.com/prasta1/bottomlesshole/core/internal/dnsserver"
+	"github.com/prasta1/bottomlesshole/core/internal/geo"
 	"github.com/prasta1/bottomlesshole/core/internal/metrics"
 	"github.com/prasta1/bottomlesshole/core/internal/resolver"
 	"github.com/prasta1/bottomlesshole/core/internal/rules"
@@ -68,11 +69,14 @@ func main() {
 	res := resolver.New(cfg.Upstream.DoH, cfg.Upstream.CacheSize)
 	dnsSrv := dnsserver.New(engine, res, store, cfg.DNS.BlockMode)
 
+	// Geolocation for blocked domains (optional; disabled if the DB is absent).
+	locator := geo.New(cfg.Geo.DBPath, res)
+
 	// Blocklist updater.
 	updater := blocklist.NewUpdater(engine, cfg.Blocklists)
 
 	// HTTP API.
-	apiSrv := api.New(cfg.API.Listen, store, updater, engine, dnsSrv, ruleStore, version)
+	apiSrv := api.New(cfg.API.Listen, store, updater, engine, dnsSrv, ruleStore, locator, version)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

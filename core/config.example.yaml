@@ -48,3 +48,10 @@ storage:
   db_path: "./data/bottomlesshole.db"
   # Query-log retention. Older rows are pruned on a timer.
   query_retention: "168h" # 7 days
+
+geo:
+  # Local IP->country database (DB-IP Country Lite, MMDB format) used to show
+  # where blocked domains' servers are located. Fetch/refresh with
+  # scripts/fetch-geoip.sh. Geolocation is silently disabled if the file is
+  # absent, so this is optional.
+  db_path: "./data/geoip/dbip-country-lite.mmdb"

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/prasta1/bottomlesshole/core/internal/blocklist"
+	"github.com/prasta1/bottomlesshole/core/internal/geo"
 	"github.com/prasta1/bottomlesshole/core/internal/metrics"
 	"github.com/prasta1/bottomlesshole/core/internal/rules"
 )
@@ -35,16 +36,17 @@ type Server struct {
 	engine  *blocklist.Engine
 	dns     DNSController
 	rules   *rules.Store
+	geo     *geo.Locator
 	version string
 
 	http *http.Server
 }
 
 // New builds the API server.
-func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.Engine, dns DNSController, ruleStore *rules.Store, version string) *Server {
+func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.Engine, dns DNSController, ruleStore *rules.Store, locator *geo.Locator, version string) *Server {
 	s := &Server{
 		store: store, updater: updater, engine: engine,
-		dns: dns, rules: ruleStore, version: version,
+		dns: dns, rules: ruleStore, geo: locator, version: version,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.handleStatus)
@@ -115,7 +117,32 @@ func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"top_blocked": orEmpty(blocked), "top_clients": orEmpty(clients)})
+	writeJSON(w, map[string]any{"top_blocked": s.withGeo(blocked), "top_clients": orEmpty(clients)})
+}
+
+// geoEntry is a top-blocked entry annotated with the country its server sits in.
+type geoEntry struct {
+	Key         string `json:"key"`
+	Count       int64  `json:"count"`
+	Country     string `json:"country,omitempty"`
+	CountryCode string `json:"country_code,omitempty"`
+}
+
+// withGeo annotates blocked entries with country info. Country is empty until
+// the locator has resolved a domain in the background; the dashboard polls, so
+// entries fill in over a poll or two.
+func (s *Server) withGeo(entries []metrics.TopEntry) []geoEntry {
+	out := make([]geoEntry, 0, len(entries))
+	for _, e := range entries {
+		ge := geoEntry{Key: e.Key, Count: e.Count}
+		if s.geo != nil {
+			if loc, ok := s.geo.Lookup(e.Key); ok {
+				ge.Country, ge.CountryCode = loc.Name, loc.Code
+			}
+		}
+		out = append(out, ge)
+	}
+	return out
 }
 
 func (s *Server) handleBlocklists(w http.ResponseWriter, _ *http.Request) {

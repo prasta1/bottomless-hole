@@ -7,7 +7,17 @@ import {
   SourceStatus,
   Rule,
   QueryRecord,
+  TopEntry,
 } from "./api";
+
+/** Turn an ISO 3166-1 alpha-2 country code (e.g. "US") into its flag emoji. */
+function flagEmoji(code?: string): string {
+  if (!code || code.length !== 2) return "";
+  const base = 0x1f1e6; // regional indicator 'A'
+  return [...code.toUpperCase()]
+    .map((c) => String.fromCodePoint(base + c.charCodeAt(0) - 65))
+    .join("");
+}
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -131,7 +141,7 @@ function MiniChart({ series }: { series: StatsResponse["series"] }) {
   );
 }
 
-function TopList({ title, entries }: { title: string; entries?: { key: string; count: number }[] }) {
+function TopList({ title, entries }: { title: string; entries?: TopEntry[] }) {
   return (
     <section className="panel">
       <h2>{title}</h2>
@@ -141,7 +151,14 @@ function TopList({ title, entries }: { title: string; entries?: { key: string; c
         <ol className="toplist">
           {entries.map((e) => (
             <li key={e.key}>
-              <span className="mono">{e.key}</span>
+              <span className="mono">
+                {e.country_code && (
+                  <span className="flag" title={e.country}>
+                    {flagEmoji(e.country_code)}{" "}
+                  </span>
+                )}
+                {e.key}
+              </span>
               <span className="count">{e.count.toLocaleString()}</span>
             </li>
           ))}

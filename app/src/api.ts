@@ -38,6 +38,8 @@ export interface QueryRecord {
 export interface TopEntry {
   key: string;
   count: number;
+  country?: string; // English country name, e.g. "United States" (blocked domains only)
+  country_code?: string; // ISO 3166-1 alpha-2, e.g. "US"
 }
 
 export interface Toplists {
