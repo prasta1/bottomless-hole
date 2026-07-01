@@ -80,11 +80,15 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
 export const api = {
   status: () => get<Status>("/api/status"),
   stats: (window = "24h") => get<StatsResponse>(`/api/stats?window=${window}`),
-  queries: (limit = 100) => get<QueryRecord[]>(`/api/queries?limit=${limit}`),
+  // The daemon marshals empty Go slices as JSON `null`, so coalesce to [] here
+  // to keep the array contract these callers rely on (avoids `null.length` crashes).
+  queries: async (limit = 100) =>
+    (await get<QueryRecord[] | null>(`/api/queries?limit=${limit}`)) ?? [],
   toplists: (window = "24h") => get<Toplists>(`/api/toplists?window=${window}`),
-  blocklists: () => get<SourceStatus[]>("/api/blocklists"),
+  blocklists: async () =>
+    (await get<SourceStatus[] | null>("/api/blocklists")) ?? [],
   updateBlocklists: () => post<{ ok: boolean }>("/api/blocklists/update"),
-  rules: () => get<Rule[]>("/api/rules"),
+  rules: async () => (await get<Rule[] | null>("/api/rules")) ?? [],
   addRule: (kind: "allow" | "block", pattern: string) =>
     post<Rule>("/api/rules", { kind, pattern }),
   deleteRule: async (id: number) => {

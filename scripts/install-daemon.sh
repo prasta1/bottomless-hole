@@ -11,7 +11,7 @@ BINARY="$REPO_ROOT/bin/bottomlesshole"
 
 if [[ ! -x "$BINARY" ]]; then
   echo "error: $BINARY not found. Build it first:" >&2
-  echo "  (cd core && go build -o ../bin/bottomlesshole ./...)" >&2
+  echo "  (cd core && go build -o ../bin/bottomlesshole .)" >&2
   exit 1
 fi
 
@@ -26,7 +26,9 @@ echo "Installing LaunchDaemon to $PLIST_DST"
 install -m 0644 "$PLIST_SRC" "$PLIST_DST"
 
 echo "Loading daemon"
-launchctl unload "$PLIST_DST" 2>/dev/null || true
-launchctl load -w "$PLIST_DST"
+# Modern launchctl syntax; the daemon lives in the system domain (runs as root).
+launchctl bootout system "$PLIST_DST" 2>/dev/null || true
+launchctl bootstrap system "$PLIST_DST"
+launchctl enable system/com.bottomlesshole.daemon
 
 echo "Done. Next: sudo $REPO_ROOT/scripts/set-dns.sh"

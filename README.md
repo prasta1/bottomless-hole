@@ -57,16 +57,38 @@ failures.
 ```bash
 # 1. Build & run the core daemon
 cd core
-go build -o ../bin/bottomlesshole ./...
+go build -o ../bin/bottomlesshole .          # build only the main package
 sudo ../bin/bottomlesshole --config config.example.yaml     # binds DNS on :53
 
 # 2. Point macOS at it (run once; revert with scripts/unset-dns.sh)
 sudo ../scripts/set-dns.sh
 
-# 3. Run the desktop app
+# 3. Run the dashboard app (connects to the daemon's API on 127.0.0.1:8353)
 cd ../app
 npm install
 npm run tauri dev
+```
+
+The daemon and the dashboard are independent processes: the daemon serves DNS and a
+local HTTP API, and the app is *only* a dashboard that reads that API. `tauri dev`
+does not start the daemon for you — run it yourself (step 1) or install it as a
+background service (below).
+
+## Install as a background service (recommended)
+
+Run the daemon as a root `launchd` service so it starts at boot and can bind port 53,
+then point macOS at it:
+
+```bash
+cd core && go build -o ../bin/bottomlesshole . && cd ..
+sudo ./scripts/install-daemon.sh    # installs + loads the LaunchDaemon
+sudo ./scripts/set-dns.sh           # route macOS DNS through it
+```
+
+Build the distributable dashboard app with:
+
+```bash
+cd app && npm install && npm run tauri build   # outputs BottomlessHole.app + a .dmg
 ```
 
 > **Note on "undetectable":** DNS sinkholing is far stealthier than a browser extension,

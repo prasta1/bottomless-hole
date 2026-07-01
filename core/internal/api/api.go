@@ -89,7 +89,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"summary": summary, "series": series})
+	writeJSON(w, map[string]any{"summary": summary, "series": orEmpty(series)})
 }
 
 func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +99,7 @@ func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, recs)
+	writeJSON(w, orEmpty(recs))
 }
 
 func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {
@@ -115,11 +115,11 @@ func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"top_blocked": blocked, "top_clients": clients})
+	writeJSON(w, map[string]any{"top_blocked": orEmpty(blocked), "top_clients": orEmpty(clients)})
 }
 
 func (s *Server) handleBlocklists(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, s.updater.Status())
+	writeJSON(w, orEmpty(s.updater.Status()))
 }
 
 func (s *Server) handleBlocklistUpdate(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +136,7 @@ func (s *Server) handleRulesList(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, list)
+	writeJSON(w, orEmpty(list))
 }
 
 func (s *Server) handleRulesAdd(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +190,16 @@ func (s *Server) handleResume(w http.ResponseWriter, _ *http.Request) {
 }
 
 // --- helpers ---
+
+// orEmpty returns a non-nil slice so JSON list endpoints marshal to `[]` rather
+// than `null` (a nil Go slice encodes as null, which breaks clients that expect
+// an array — e.g. the dashboard's `rules.length`).
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
