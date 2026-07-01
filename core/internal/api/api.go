@@ -53,6 +53,7 @@ func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.E
 	mux.HandleFunc("GET /api/stats", s.handleStats)
 	mux.HandleFunc("GET /api/queries", s.handleQueries)
 	mux.HandleFunc("GET /api/domain", s.handleDomain)
+	mux.HandleFunc("GET /api/new-domains", s.handleNewDomains)
 	mux.HandleFunc("GET /api/toplists", s.handleToplists)
 	mux.HandleFunc("GET /api/blocklists", s.handleBlocklists)
 	mux.HandleFunc("POST /api/blocklists/update", s.handleBlocklistUpdate)
@@ -145,6 +146,35 @@ func (s *Server) handleDomain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, resp)
+}
+
+// handleNewDomains lists domains first seen within the last ?days (default 7),
+// newest first, annotated with the server's country.
+func (s *Server) handleNewDomains(w http.ResponseWriter, r *http.Request) {
+	days := intParam(r, "days", 7)
+	limit := intParam(r, "limit", 50)
+	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
+	list, err := s.store.NewDomains(since, limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	type entry struct {
+		metrics.NewDomain
+		Country     string `json:"country,omitempty"`
+		CountryCode string `json:"country_code,omitempty"`
+	}
+	out := make([]entry, 0, len(list))
+	for _, d := range list {
+		e := entry{NewDomain: d}
+		if s.geo != nil {
+			if loc, ok := s.geo.Lookup(d.Name); ok {
+				e.Country, e.CountryCode = loc.Name, loc.Code
+			}
+		}
+		out = append(out, e)
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {

@@ -79,6 +79,12 @@ func (s *Store) migrate() error {
 			blocked INTEGER NOT NULL,
 			PRIMARY KEY (day, name)
 		);
+
+		-- First time each domain was ever seen, for the "new domains" view.
+		CREATE TABLE IF NOT EXISTS domain_first_seen (
+			name       TEXT PRIMARY KEY,
+			first_seen INTEGER NOT NULL   -- unix seconds
+		);
 	`)
 	return err
 }
@@ -92,9 +98,17 @@ func (s *Store) Log(r QueryRecord) error {
 	if r.Blocked {
 		blocked = 1
 	}
-	_, err := s.db.Exec(
+	if _, err := s.db.Exec(
 		`INSERT INTO queries (ts, client, name, qtype, blocked, reason) VALUES (?, ?, ?, ?, ?, ?)`,
 		r.Time.Unix(), r.Client, r.Name, r.QType, blocked, r.Reason,
+	); err != nil {
+		return err
+	}
+	// Record the first time we ever saw this domain (kept even after the raw
+	// query is pruned) for the "new domains" view.
+	_, err := s.db.Exec(
+		`INSERT OR IGNORE INTO domain_first_seen (name, first_seen) VALUES (?, ?)`,
+		r.Name, r.Time.Unix(),
 	)
 	return err
 }
@@ -266,6 +280,45 @@ func (s *Store) DomainStats(name string, window time.Duration) (total, blocked i
 		blocked += b.Blocked
 	}
 	return total, blocked, series, nil
+}
+
+// NewDomain is a domain first seen recently, for the "new domains" view.
+type NewDomain struct {
+	Name      string `json:"name"`
+	FirstSeen int64  `json:"first_seen"` // unix seconds
+	Count     int64  `json:"count"`      // occurrences in the raw log
+	Blocked   bool   `json:"blocked"`    // ever blocked?
+}
+
+// NewDomains returns domains first seen on/after `since`, newest first. Counts and
+// the blocked flag come from the raw log — new domains are recent, so this is
+// complete within raw retention.
+func (s *Store) NewDomains(since int64, limit int) ([]NewDomain, error) {
+	rows, err := s.db.Query(`
+		SELECT fs.name, fs.first_seen,
+		       (SELECT COUNT(*) FROM queries q WHERE q.name = fs.name),
+		       (SELECT COALESCE(MAX(blocked),0) FROM queries q WHERE q.name = fs.name)
+		FROM domain_first_seen fs
+		WHERE fs.first_seen >= ?
+		ORDER BY fs.first_seen DESC
+		LIMIT ?`, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NewDomain
+	for rows.Next() {
+		var (
+			d   NewDomain
+			blk int
+		)
+		if err := rows.Scan(&d.Name, &d.FirstSeen, &d.Count, &blk); err != nil {
+			return nil, err
+		}
+		d.Blocked = blk == 1
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // scanQueries reads a query-log result set (ts, client, name, qtype, blocked, reason).

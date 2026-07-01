@@ -52,6 +52,15 @@ export interface TopEntry {
   country_code?: string; // ISO 3166-1 alpha-2, e.g. "US"
 }
 
+export interface NewDomain {
+  name: string;
+  first_seen: number; // unix seconds
+  count: number;
+  blocked: boolean;
+  country?: string;
+  country_code?: string;
+}
+
 export interface Toplists {
   top_blocked: TopEntry[];
   top_clients: TopEntry[];
@@ -103,6 +112,10 @@ export const api = {
       `/api/domain?name=${encodeURIComponent(name)}&window=${window}`
     ),
   toplists: (window = "24h") => get<Toplists>(`/api/toplists?window=${window}`),
+  newDomains: async (days = 7, limit = 50) =>
+    (await get<NewDomain[] | null>(
+      `/api/new-domains?days=${days}&limit=${limit}`
+    )) ?? [],
   blocklists: async () =>
     (await get<SourceStatus[] | null>("/api/blocklists")) ?? [],
   updateBlocklists: () => post<{ ok: boolean }>("/api/blocklists/update"),

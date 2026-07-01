@@ -8,6 +8,7 @@ import {
   Rule,
   QueryRecord,
   TopEntry,
+  NewDomain,
   DomainDetail as DomainDetailData,
 } from "./api";
 
@@ -18,6 +19,14 @@ function flagEmoji(code?: string): string {
   return [...code.toUpperCase()]
     .map((c) => String.fromCodePoint(base + c.charCodeAt(0) - 65))
     .join("");
+}
+
+/** Short relative time ("5m ago", "3h ago", "2d ago") from a unix-seconds timestamp. */
+function relTime(unixSec: number): string {
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - unixSec));
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
 }
 
 // Trend ranges. Values are Go durations the daemon parses; the long ranges
@@ -130,6 +139,7 @@ export default function App() {
         <TopList title="Top clients" entries={tops?.top_clients} />
       </div>
 
+      <NewDomainsPanel onSelect={setSelected} />
       <RulesPanel />
       <BlocklistsPanel />
       <QueryLog onSelect={setSelected} />
@@ -333,6 +343,57 @@ function BlocklistsPanel() {
                 <td>{s.format}</td>
                 <td>{s.domains_added.toLocaleString()}</td>
                 <td>{s.error ? `⚠ ${s.error}` : s.enabled ? "ok" : "disabled"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+// NewDomainsPanel lists domains first seen recently — good for spotting a device
+// that just started talking to something unexpected. Blocked ones are new trackers.
+function NewDomainsPanel({ onSelect }: { onSelect?: (name: string) => void }) {
+  const [rows, setRows] = useState<NewDomain[]>([]);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        setRows(await api.newDomains(7, 50));
+      } catch {
+        /* ignore */
+      }
+    };
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, []);
+
+  return (
+    <section className="panel">
+      <h2>New domains (last 7 days)</h2>
+      {rows.length === 0 ? (
+        <p className="empty">Nothing new yet.</p>
+      ) : (
+        <table className="querylog">
+          <tbody>
+            {rows.map((d) => (
+              <tr key={d.name} className={d.blocked ? "blocked" : ""}>
+                <td
+                  className={onSelect ? "mono clickable" : "mono"}
+                  onClick={onSelect ? () => onSelect(d.name) : undefined}
+                >
+                  {d.country_code && (
+                    <span className="flag" title={d.country}>
+                      {flagEmoji(d.country_code)}{" "}
+                    </span>
+                  )}
+                  {d.name}
+                </td>
+                <td>{d.blocked ? "blocked" : "allowed"}</td>
+                <td>{d.count.toLocaleString()}×</td>
+                <td>{relTime(d.first_seen)}</td>
               </tr>
             ))}
           </tbody>
