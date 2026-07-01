@@ -143,6 +143,7 @@ export default function App() {
       <RulesPanel />
       <BlocklistsPanel />
       <QueryLog onSelect={setSelected} />
+      <ReportPanel range={range} rangeLabel={rangeLabel} />
 
       <footer>v{status?.version ?? "?"} · local DNS ad sinkhole</footer>
 
@@ -452,6 +453,36 @@ function QueryLog({ onSelect }: { onSelect?: (name: string) => void }) {
           </tbody>
         </table>
       )}
+    </section>
+  );
+}
+
+// ReportPanel offers downloads of the current range: CSV (daily totals) or JSON
+// (full report — summary, top blocked, new domains).
+function ReportPanel({
+  range,
+  rangeLabel,
+}: {
+  range: string;
+  rangeLabel: string;
+}) {
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Reports &amp; export</h2>
+        <div className="export-btns">
+          <a className="btn" href={api.exportUrl("csv", range)}>
+            ⇩ CSV
+          </a>
+          <a className="btn" href={api.exportUrl("json", range)}>
+            ⇩ JSON
+          </a>
+        </div>
+      </div>
+      <p className="empty">
+        Download the last {rangeLabel} — CSV (daily totals) or JSON (full report:
+        summary, top blocked, new domains).
+      </p>
     </section>
   );
 }

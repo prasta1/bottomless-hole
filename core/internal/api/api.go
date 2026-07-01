@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -55,6 +56,8 @@ func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.E
 	mux.HandleFunc("GET /api/domain", s.handleDomain)
 	mux.HandleFunc("GET /api/new-domains", s.handleNewDomains)
 	mux.HandleFunc("GET /api/toplists", s.handleToplists)
+	mux.HandleFunc("GET /api/report", s.handleReport)
+	mux.HandleFunc("GET /api/export", s.handleExport)
 	mux.HandleFunc("GET /api/blocklists", s.handleBlocklists)
 	mux.HandleFunc("POST /api/blocklists/update", s.handleBlocklistUpdate)
 	mux.HandleFunc("GET /api/rules", s.handleRulesList)
@@ -287,6 +290,78 @@ func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleResume(w http.ResponseWriter, _ *http.Request) {
 	s.dns.Resume()
 	writeJSON(w, map[string]any{"paused": false})
+}
+
+// handleReport returns a consolidated digest for the window: summary, activity
+// series, top blocked (geo-annotated), and domains first seen in the window.
+func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.buildReport(windowParam(r, 30*24*time.Hour))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, rep)
+}
+
+// handleExport downloads the window's data as a file: format=csv gives the daily
+// series; anything else gives the full JSON report.
+func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
+	window := windowParam(r, 30*24*time.Hour)
+	if r.URL.Query().Get("format") == "csv" {
+		series, err := s.store.Series(window, seriesStep(window))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Content-Disposition", `attachment; filename="bottomlesshole-daily.csv"`)
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"date", "total", "blocked"})
+		for _, b := range series {
+			_ = cw.Write([]string{
+				time.Unix(b.Time, 0).UTC().Format("2006-01-02"),
+				strconv.FormatInt(b.Total, 10),
+				strconv.FormatInt(b.Blocked, 10),
+			})
+		}
+		cw.Flush()
+		return
+	}
+	rep, err := s.buildReport(window)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="bottomlesshole-report.json"`)
+	_ = json.NewEncoder(w).Encode(rep)
+}
+
+// buildReport assembles the digest shared by /api/report and the JSON export.
+func (s *Server) buildReport(window time.Duration) (map[string]any, error) {
+	summary, err := s.store.Summary(window)
+	if err != nil {
+		return nil, err
+	}
+	series, err := s.store.Series(window, seriesStep(window))
+	if err != nil {
+		return nil, err
+	}
+	blocked, err := s.store.TopBlocked(window, 20)
+	if err != nil {
+		return nil, err
+	}
+	newd, err := s.store.NewDomains(time.Now().Add(-window).Unix(), 50)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"window":      window.String(),
+		"summary":     summary,
+		"series":      orEmpty(series),
+		"top_blocked": s.withGeo(blocked),
+		"new_domains": orEmpty(newd),
+	}, nil
 }
 
 // --- helpers ---

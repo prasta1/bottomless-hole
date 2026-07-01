@@ -116,6 +116,9 @@ export const api = {
     (await get<NewDomain[] | null>(
       `/api/new-domains?days=${days}&limit=${limit}`
     )) ?? [],
+  // Direct download URL for the export endpoint (CSV daily series or JSON report).
+  exportUrl: (format: "csv" | "json", window = "720h") =>
+    `${BASE}/api/export?format=${format}&window=${window}`,
   blocklists: async () =>
     (await get<SourceStatus[] | null>("/api/blocklists")) ?? [],
   updateBlocklists: () => post<{ ok: boolean }>("/api/blocklists/update"),

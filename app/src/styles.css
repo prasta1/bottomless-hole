@@ -127,5 +127,7 @@ tr.blocked td { color: var(--danger); }
   border-radius: 10px; padding: 20px; width: 100%; max-width: 820px;
 }
 .modal h3 { margin: 16px 0 8px; font-size: 14px; }
+a.btn { text-decoration: none; display: inline-block; }
+.export-btns { display: flex; gap: 8px; }
 
 footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }
