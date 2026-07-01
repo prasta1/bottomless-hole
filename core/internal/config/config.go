@@ -1,0 +1,117 @@
+// Package config loads and validates the daemon configuration.
+package config
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the top-level daemon configuration.
+type Config struct {
+	DNS        DNSConfig        `yaml:"dns"`
+	Upstream   UpstreamConfig   `yaml:"upstream"`
+	API        APIConfig        `yaml:"api"`
+	Blocklists BlocklistsConfig `yaml:"blocklists"`
+	Storage    StorageConfig    `yaml:"storage"`
+}
+
+type DNSConfig struct {
+	Listen    string `yaml:"listen"`
+	BlockMode string `yaml:"block_mode"` // "zeroip" | "nxdomain"
+}
+
+type UpstreamConfig struct {
+	DoH       []string `yaml:"doh"`
+	CacheSize int      `yaml:"cache_size"`
+}
+
+type APIConfig struct {
+	Listen string `yaml:"listen"`
+}
+
+type BlocklistsConfig struct {
+	UpdateInterval time.Duration    `yaml:"update_interval"`
+	CacheDir       string           `yaml:"cache_dir"`
+	Sources        []BlocklistSource `yaml:"sources"`
+}
+
+// BlocklistSource is a single remote blocklist.
+type BlocklistSource struct {
+	Name    string `yaml:"name"`
+	URL     string `yaml:"url"`
+	Format  string `yaml:"format"` // "hosts" | "abp" | "domains"
+	Enabled bool   `yaml:"enabled"`
+}
+
+type StorageConfig struct {
+	DBPath         string        `yaml:"db_path"`
+	QueryRetention time.Duration `yaml:"query_retention"`
+}
+
+// Load reads and validates a YAML config file, applying defaults.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+
+	var c Config
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+
+	c.applyDefaults()
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *Config) applyDefaults() {
+	if c.DNS.Listen == "" {
+		c.DNS.Listen = "127.0.0.1:53"
+	}
+	if c.DNS.BlockMode == "" {
+		c.DNS.BlockMode = "zeroip"
+	}
+	if len(c.Upstream.DoH) == 0 {
+		c.Upstream.DoH = []string{"https://dns.cloudflare.com/dns-query"}
+	}
+	if c.Upstream.CacheSize == 0 {
+		c.Upstream.CacheSize = 4096
+	}
+	if c.API.Listen == "" {
+		c.API.Listen = "127.0.0.1:8353"
+	}
+	if c.Blocklists.UpdateInterval == 0 {
+		c.Blocklists.UpdateInterval = 24 * time.Hour
+	}
+	if c.Blocklists.CacheDir == "" {
+		c.Blocklists.CacheDir = "./data/blocklists-cache"
+	}
+	if c.Storage.DBPath == "" {
+		c.Storage.DBPath = "./data/bottomlesshole.db"
+	}
+	if c.Storage.QueryRetention == 0 {
+		c.Storage.QueryRetention = 7 * 24 * time.Hour
+	}
+}
+
+func (c *Config) validate() error {
+	switch c.DNS.BlockMode {
+	case "zeroip", "nxdomain":
+	default:
+		return fmt.Errorf("dns.block_mode must be 'zeroip' or 'nxdomain', got %q", c.DNS.BlockMode)
+	}
+	for _, s := range c.Blocklists.Sources {
+		switch s.Format {
+		case "hosts", "abp", "domains":
+		default:
+			return fmt.Errorf("blocklist %q: unknown format %q", s.Name, s.Format)
+		}
+	}
+	return nil
+}

@@ -1,0 +1,121 @@
+// Command bottomlesshole runs the DNS ad-sinkhole daemon: it serves DNS on the
+// configured address, blocks ad/tracker domains, forwards clean queries over
+// DoH, records metrics, and exposes a local HTTP API for the desktop app.
+package main
+
+import (
+	"context"
+	"flag"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/prasta1/bottomlesshole/core/internal/api"
+	"github.com/prasta1/bottomlesshole/core/internal/blocklist"
+	"github.com/prasta1/bottomlesshole/core/internal/config"
+	"github.com/prasta1/bottomlesshole/core/internal/dnsserver"
+	"github.com/prasta1/bottomlesshole/core/internal/metrics"
+	"github.com/prasta1/bottomlesshole/core/internal/resolver"
+	"github.com/prasta1/bottomlesshole/core/internal/rules"
+)
+
+// version is overridable at build time with -ldflags "-X main.version=...".
+var version = "0.1.0-dev"
+
+func main() {
+	configPath := flag.String("config", "config.yaml", "path to config file")
+	debug := flag.Bool("debug", false, "enable debug logging")
+	flag.Parse()
+
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		slog.Error("load config", "err", err)
+		os.Exit(1)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(cfg.Storage.DBPath), 0o755); err != nil {
+		slog.Error("create data dir", "err", err)
+		os.Exit(1)
+	}
+
+	// Metrics store.
+	store, err := metrics.Open(cfg.Storage.DBPath, cfg.Storage.QueryRetention)
+	if err != nil {
+		slog.Error("open metrics store", "err", err)
+		os.Exit(1)
+	}
+	defer store.Close()
+
+	// Blocklist engine + user rules.
+	engine := blocklist.NewEngine()
+	ruleStore, err := rules.Open(cfg.Storage.DBPath, engine)
+	if err != nil {
+		slog.Error("open rules store", "err", err)
+		os.Exit(1)
+	}
+	defer ruleStore.Close()
+
+	// Upstream resolver + DNS server.
+	res := resolver.New(cfg.Upstream.DoH, cfg.Upstream.CacheSize)
+	dnsSrv := dnsserver.New(engine, res, store, cfg.DNS.BlockMode)
+
+	// Blocklist updater.
+	updater := blocklist.NewUpdater(engine, cfg.Blocklists)
+
+	// HTTP API.
+	apiSrv := api.New(cfg.API.Listen, store, updater, engine, dnsSrv, ruleStore, version)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Background workers.
+	go updater.Run(ctx)
+	go pruneLoop(ctx, store)
+	go func() {
+		if err := apiSrv.ListenAndServe(); err != nil && ctx.Err() == nil {
+			slog.Error("api server", "err", err)
+		}
+	}()
+	go func() {
+		if err := dnsSrv.ListenAndServe(cfg.DNS.Listen); err != nil && ctx.Err() == nil {
+			slog.Error("dns server", "err", err)
+			stop()
+		}
+	}()
+
+	slog.Info("bottomlesshole started", "version", version,
+		"dns", cfg.DNS.Listen, "api", cfg.API.Listen)
+
+	<-ctx.Done()
+	slog.Info("shutting down")
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dnsSrv.Shutdown(shutCtx)
+	_ = apiSrv.Shutdown(shutCtx)
+}
+
+// pruneLoop periodically deletes query-log rows past the retention window.
+func pruneLoop(ctx context.Context, store *metrics.Store) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := store.Prune(ctx); err != nil {
+				slog.Debug("prune failed", "err", err)
+			}
+		}
+	}
+}

@@ -1,0 +1,19 @@
+[package]
+name = "bottomlesshole"
+version = "0.1.0"
+description = "BottomlessHole — local DNS ad sinkhole desktop app"
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Enabled by tauri when building for production.
+custom-protocol = ["tauri/custom-protocol"]

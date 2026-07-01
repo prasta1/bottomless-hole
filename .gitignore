@@ -1,0 +1,31 @@
+# Build output
+/bin/
+core/bottomlesshole
+*.exe
+
+# Go
+*.test
+*.out
+
+# Runtime data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data/
+blocklists-cache/
+
+# Tauri / Node
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+
+# Local config overrides
+config.local.yaml
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

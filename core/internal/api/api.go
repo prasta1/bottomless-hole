@@ -1,0 +1,248 @@
+// Package api exposes the local HTTP API consumed by the desktop app.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/prasta1/bottomlesshole/core/internal/blocklist"
+	"github.com/prasta1/bottomlesshole/core/internal/metrics"
+	"github.com/prasta1/bottomlesshole/core/internal/rules"
+)
+
+// DNSController is the subset of the DNS server the API drives.
+type DNSController interface {
+	Pause(time.Duration)
+	Resume()
+	Paused() bool
+}
+
+// Updater is the subset of the blocklist updater the API needs.
+type Updater interface {
+	Status() []blocklist.SourceStatus
+	UpdateOnce(context.Context) error
+}
+
+// Server hosts the HTTP API.
+type Server struct {
+	store   *metrics.Store
+	updater Updater
+	engine  *blocklist.Engine
+	dns     DNSController
+	rules   *rules.Store
+	version string
+
+	http *http.Server
+}
+
+// New builds the API server.
+func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.Engine, dns DNSController, ruleStore *rules.Store, version string) *Server {
+	s := &Server{
+		store: store, updater: updater, engine: engine,
+		dns: dns, rules: ruleStore, version: version,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/stats", s.handleStats)
+	mux.HandleFunc("GET /api/queries", s.handleQueries)
+	mux.HandleFunc("GET /api/toplists", s.handleToplists)
+	mux.HandleFunc("GET /api/blocklists", s.handleBlocklists)
+	mux.HandleFunc("POST /api/blocklists/update", s.handleBlocklistUpdate)
+	mux.HandleFunc("GET /api/rules", s.handleRulesList)
+	mux.HandleFunc("POST /api/rules", s.handleRulesAdd)
+	mux.HandleFunc("DELETE /api/rules/{id}", s.handleRulesDelete)
+	mux.HandleFunc("POST /api/control/pause", s.handlePause)
+	mux.HandleFunc("POST /api/control/resume", s.handleResume)
+
+	s.http = &http.Server{Addr: addr, Handler: cors(mux)}
+	return s
+}
+
+// ListenAndServe blocks serving the API.
+func (s *Server) ListenAndServe() error { return s.http.ListenAndServe() }
+
+// Shutdown gracefully stops the API server.
+func (s *Server) Shutdown(ctx context.Context) error { return s.http.Shutdown(ctx) }
+
+func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]any{
+		"version":        s.version,
+		"paused":         s.dns.Paused(),
+		"blocked_domain_count": s.engine.BlockedCount(),
+	})
+}
+
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	window := windowParam(r, 24*time.Hour)
+	summary, err := s.store.Summary(window)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	series, err := s.store.Series(window, seriesStep(window))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"summary": summary, "series": series})
+}
+
+func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
+	limit := intParam(r, "limit", 100)
+	recs, err := s.store.Recent(limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, recs)
+}
+
+func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {
+	window := windowParam(r, 24*time.Hour)
+	limit := intParam(r, "limit", 10)
+	blocked, err := s.store.TopBlocked(window, limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	clients, err := s.store.TopClients(window, limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"top_blocked": blocked, "top_clients": clients})
+}
+
+func (s *Server) handleBlocklists(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, s.updater.Status())
+}
+
+func (s *Server) handleBlocklistUpdate(w http.ResponseWriter, r *http.Request) {
+	if err := s.updater.UpdateOnce(r.Context()); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "blocked_domain_count": s.engine.BlockedCount()})
+}
+
+func (s *Server) handleRulesList(w http.ResponseWriter, _ *http.Request) {
+	list, err := s.rules.List()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, list)
+}
+
+func (s *Server) handleRulesAdd(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind    string `json:"kind"` // "allow" | "block"
+		Pattern string `json:"pattern"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	kind := blocklist.KindAllow
+	if body.Kind == "block" {
+		kind = blocklist.KindBlock
+	}
+	if strings.TrimSpace(body.Pattern) == "" {
+		http.Error(w, "pattern required", http.StatusBadRequest)
+		return
+	}
+	rule, err := s.rules.Add(kind, strings.TrimSpace(body.Pattern))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, rule)
+}
+
+func (s *Server) handleRulesDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	if err := s.rules.Delete(id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
+	// Optional ?seconds=N; absent means indefinite.
+	secs := intParam(r, "seconds", 0)
+	s.dns.Pause(time.Duration(secs) * time.Second)
+	writeJSON(w, map[string]any{"paused": true})
+}
+
+func (s *Server) handleResume(w http.ResponseWriter, _ *http.Request) {
+	s.dns.Resume()
+	writeJSON(w, map[string]any{"paused": false})
+}
+
+// --- helpers ---
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("json encode failed", "err", err)
+	}
+}
+
+func writeErr(w http.ResponseWriter, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+func windowParam(r *http.Request, def time.Duration) time.Duration {
+	if v := r.URL.Query().Get("window"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
+}
+
+func intParam(r *http.Request, name string, def int) int {
+	if v := r.URL.Query().Get(name); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func seriesStep(window time.Duration) time.Duration {
+	switch {
+	case window <= time.Hour:
+		return time.Minute
+	case window <= 24*time.Hour:
+		return time.Hour
+	default:
+		return 24 * time.Hour
+	}
+}
+
+// cors allows the Tauri dev frontend (and packaged app) to call the local API.
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

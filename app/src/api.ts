@@ -1,0 +1,99 @@
+// Thin typed client for the BottomlessHole daemon's local HTTP API.
+const BASE = "http://127.0.0.1:8353";
+
+export interface Status {
+  version: string;
+  paused: boolean;
+  blocked_domain_count: number;
+}
+
+export interface Summary {
+  total: number;
+  blocked: number;
+  blocked_pct: number;
+  since: number;
+  series_label: string;
+}
+
+export interface Bucket {
+  time: number;
+  total: number;
+  blocked: number;
+}
+
+export interface StatsResponse {
+  summary: Summary;
+  series: Bucket[];
+}
+
+export interface QueryRecord {
+  Time: string;
+  Client: string;
+  Name: string;
+  QType: string;
+  Blocked: boolean;
+  Reason: string;
+}
+
+export interface TopEntry {
+  key: string;
+  count: number;
+}
+
+export interface Toplists {
+  top_blocked: TopEntry[];
+  top_clients: TopEntry[];
+}
+
+export interface SourceStatus {
+  name: string;
+  url: string;
+  format: string;
+  enabled: boolean;
+  last_update: string;
+  domains_added: number;
+  error?: string;
+}
+
+export interface Rule {
+  id: number;
+  kind: number; // 0 allow, 1 block
+  pattern: string;
+}
+
+async function get<T>(path: string): Promise<T> {
+  const r = await fetch(`${BASE}${path}`);
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.json() as Promise<T>;
+}
+
+async function post<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.json() as Promise<T>;
+}
+
+export const api = {
+  status: () => get<Status>("/api/status"),
+  stats: (window = "24h") => get<StatsResponse>(`/api/stats?window=${window}`),
+  queries: (limit = 100) => get<QueryRecord[]>(`/api/queries?limit=${limit}`),
+  toplists: (window = "24h") => get<Toplists>(`/api/toplists?window=${window}`),
+  blocklists: () => get<SourceStatus[]>("/api/blocklists"),
+  updateBlocklists: () => post<{ ok: boolean }>("/api/blocklists/update"),
+  rules: () => get<Rule[]>("/api/rules"),
+  addRule: (kind: "allow" | "block", pattern: string) =>
+    post<Rule>("/api/rules", { kind, pattern }),
+  deleteRule: async (id: number) => {
+    const r = await fetch(`${BASE}/api/rules/${id}`, { method: "DELETE" });
+    if (!r.ok) throw new Error(`delete rule: ${r.status}`);
+  },
+  pause: (seconds?: number) =>
+    post<{ paused: boolean }>(
+      `/api/control/pause${seconds ? `?seconds=${seconds}` : ""}`
+    ),
+  resume: () => post<{ paused: boolean }>("/api/control/resume"),
+};

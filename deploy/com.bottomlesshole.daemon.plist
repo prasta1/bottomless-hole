@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchDaemon for the BottomlessHole DNS sinkhole.
+  Installed to /Library/LaunchDaemons by scripts/install-daemon.sh.
+  Runs as root at boot so the daemon can bind DNS on port 53.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.bottomlesshole.daemon</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bottomlesshole/bottomlesshole</string>
+        <string>--config</string>
+        <string>/usr/local/bottomlesshole/config.yaml</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/usr/local/bottomlesshole</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/usr/local/bottomlesshole/data/daemon.log</string>
+    <key>StandardErrorPath</key>
+    <string>/usr/local/bottomlesshole/data/daemon.err.log</string>
+</dict>
+</plist>

@@ -1,0 +1,50 @@
+# BottomlessHole daemon configuration.
+# Copy to config.yaml (or pass --config) and edit as needed.
+
+dns:
+  # Address the DNS sinkhole listens on. macOS system DNS should point here.
+  # Use 127.0.0.1:53 in production (requires root); a high port is handy for dev.
+  listen: "127.0.0.1:53"
+  # How a blocked name is answered: "zeroip" (0.0.0.0 / ::) or "nxdomain".
+  block_mode: "zeroip"
+
+upstream:
+  # DNS-over-HTTPS endpoints used for allowed queries. Tried in order.
+  doh:
+    - "https://dns.cloudflare.com/dns-query"
+    - "https://dns.google/dns-query"
+  # In-memory cache size (number of entries) for upstream answers.
+  cache_size: 4096
+
+api:
+  # Local HTTP API consumed by the desktop app. Localhost only.
+  listen: "127.0.0.1:8353"
+
+blocklists:
+  # How often to refresh sources.
+  update_interval: "24h"
+  # Where fetched lists are cached on disk.
+  cache_dir: "./data/blocklists-cache"
+  sources:
+    - name: "StevenBlack unified hosts"
+      url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+      format: "hosts"
+      enabled: true
+    - name: "OISD Basic"
+      url: "https://small.oisd.nl/"
+      format: "abp"
+      enabled: true
+    - name: "Hagezi Pro"
+      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/pro.txt"
+      format: "hosts"
+      enabled: true
+    - name: "AdGuard DNS filter"
+      url: "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_15_DnsFilter/filter.txt"
+      format: "abp"
+      enabled: false
+
+storage:
+  # SQLite database for the query log and metrics.
+  db_path: "./data/bottomlesshole.db"
+  # Query-log retention. Older rows are pruned on a timer.
+  query_retention: "168h" # 7 days

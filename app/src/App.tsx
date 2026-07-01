@@ -1,0 +1,322 @@
+import { useEffect, useState, useCallback } from "react";
+import {
+  api,
+  Status,
+  StatsResponse,
+  Toplists,
+  SourceStatus,
+  Rule,
+  QueryRecord,
+} from "./api";
+
+export default function App() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [tops, setTops] = useState<Toplists | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [s, st, tp] = await Promise.all([
+        api.status(),
+        api.stats(),
+        api.toplists(),
+      ]);
+      setStatus(s);
+      setStats(st);
+      setTops(tp);
+      setError(null);
+    } catch (e) {
+      setError(
+        "Can't reach the BottomlessHole daemon on 127.0.0.1:8353. Is it running?"
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, 5000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  const togglePause = async () => {
+    if (!status) return;
+    if (status.paused) await api.resume();
+    else await api.pause();
+    refresh();
+  };
+
+  return (
+    <div className="app">
+      <header>
+        <h1>🕳️ BottomlessHole</h1>
+        <div className="header-right">
+          {status && (
+            <button
+              className={status.paused ? "btn paused" : "btn active"}
+              onClick={togglePause}
+            >
+              {status.paused ? "▶ Resume blocking" : "⏸ Pause blocking"}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {error && <div className="banner error">{error}</div>}
+
+      <section className="cards">
+        <Card
+          label="Queries (24h)"
+          value={stats?.summary.total.toLocaleString() ?? "—"}
+        />
+        <Card
+          label="Blocked (24h)"
+          value={stats?.summary.blocked.toLocaleString() ?? "—"}
+        />
+        <Card
+          label="% Blocked"
+          value={
+            stats ? `${stats.summary.blocked_pct.toFixed(1)}%` : "—"
+          }
+        />
+        <Card
+          label="Domains on blocklist"
+          value={status?.blocked_domain_count.toLocaleString() ?? "—"}
+        />
+      </section>
+
+      {stats && stats.series.length > 0 && <MiniChart series={stats.series} />}
+
+      <div className="grid">
+        <TopList title="Top blocked domains" entries={tops?.top_blocked} />
+        <TopList title="Top clients" entries={tops?.top_clients} />
+      </div>
+
+      <RulesPanel />
+      <BlocklistsPanel />
+      <QueryLog />
+
+      <footer>v{status?.version ?? "?"} · local DNS ad sinkhole</footer>
+    </div>
+  );
+}
+
+function Card({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="card">
+      <div className="card-value">{value}</div>
+      <div className="card-label">{label}</div>
+    </div>
+  );
+}
+
+function MiniChart({ series }: { series: StatsResponse["series"] }) {
+  const max = Math.max(...series.map((b) => b.total), 1);
+  return (
+    <section className="chart">
+      <h2>Activity</h2>
+      <div className="bars">
+        {series.map((b, i) => (
+          <div className="bar-col" key={i} title={`${b.total} total / ${b.blocked} blocked`}>
+            <div className="bar total" style={{ height: `${(b.total / max) * 100}%` }}>
+              <div
+                className="bar blocked"
+                style={{ height: `${(b.blocked / Math.max(b.total, 1)) * 100}%` }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function TopList({ title, entries }: { title: string; entries?: { key: string; count: number }[] }) {
+  return (
+    <section className="panel">
+      <h2>{title}</h2>
+      {!entries || entries.length === 0 ? (
+        <p className="empty">No data yet.</p>
+      ) : (
+        <ol className="toplist">
+          {entries.map((e) => (
+            <li key={e.key}>
+              <span className="mono">{e.key}</span>
+              <span className="count">{e.count.toLocaleString()}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+function RulesPanel() {
+  const [rules, setRules] = useState<Rule[]>([]);
+  const [pattern, setPattern] = useState("");
+  const [kind, setKind] = useState<"allow" | "block">("allow");
+
+  const load = useCallback(async () => {
+    try {
+      setRules(await api.rules());
+    } catch {
+      /* daemon may be down; ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const add = async () => {
+    if (!pattern.trim()) return;
+    await api.addRule(kind, pattern.trim());
+    setPattern("");
+    load();
+  };
+
+  return (
+    <section className="panel">
+      <h2>Whitelist / Blacklist</h2>
+      <div className="rule-form">
+        <select value={kind} onChange={(e) => setKind(e.target.value as "allow" | "block")}>
+          <option value="allow">Allow (whitelist)</option>
+          <option value="block">Block (blacklist)</option>
+        </select>
+        <input
+          placeholder="example.com, *.example.com, or /regex/"
+          value={pattern}
+          onChange={(e) => setPattern(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+        />
+        <button className="btn" onClick={add}>
+          Add
+        </button>
+      </div>
+      {rules.length === 0 ? (
+        <p className="empty">No custom rules.</p>
+      ) : (
+        <ul className="rules">
+          {rules.map((r) => (
+            <li key={r.id}>
+              <span className={r.kind === 0 ? "tag allow" : "tag block"}>
+                {r.kind === 0 ? "allow" : "block"}
+              </span>
+              <span className="mono">{r.pattern}</span>
+              <button
+                className="link"
+                onClick={async () => {
+                  await api.deleteRule(r.id);
+                  load();
+                }}
+              >
+                remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function BlocklistsPanel() {
+  const [sources, setSources] = useState<SourceStatus[]>([]);
+  const [updating, setUpdating] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setSources(await api.blocklists());
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const update = async () => {
+    setUpdating(true);
+    try {
+      await api.updateBlocklists();
+      await load();
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Blocklist sources</h2>
+        <button className="btn" onClick={update} disabled={updating}>
+          {updating ? "Updating…" : "Update now"}
+        </button>
+      </div>
+      {sources.length === 0 ? (
+        <p className="empty">No sources loaded yet.</p>
+      ) : (
+        <table className="sources">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Format</th>
+              <th>Domains</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sources.map((s) => (
+              <tr key={s.name} className={s.enabled ? "" : "disabled"}>
+                <td>{s.name}</td>
+                <td>{s.format}</td>
+                <td>{s.domains_added.toLocaleString()}</td>
+                <td>{s.error ? `⚠ ${s.error}` : s.enabled ? "ok" : "disabled"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function QueryLog() {
+  const [rows, setRows] = useState<QueryRecord[]>([]);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        setRows(await api.queries(50));
+      } catch {
+        /* ignore */
+      }
+    };
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  return (
+    <section className="panel">
+      <h2>Recent queries</h2>
+      {rows.length === 0 ? (
+        <p className="empty">No queries yet.</p>
+      ) : (
+        <table className="querylog">
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i} className={r.Blocked ? "blocked" : ""}>
+                <td className="mono">{r.Name}</td>
+                <td>{r.QType}</td>
+                <td>{r.Client}</td>
+                <td>{r.Blocked ? `blocked (${r.Reason})` : "allowed"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
