@@ -110,6 +110,23 @@ country database — no external geo API calls. Fetch/refresh the database with
 IP-to-country data is © [DB-IP](https://db-ip.com), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+## Privacy intelligence
+
+Beyond blocking, BottomlessHole attributes domains to the **companies** behind
+them (via an embedded [DuckDuckGo Tracker Radar](https://github.com/duckduckgo/tracker-radar)
+dataset, Apache-2.0). The dashboard shows:
+
+- a **"Who's Watching You"** panel — the companies profiling this machine, ranked;
+- **company/category badges** on the top-blocked and query-log lists;
+- a transparent **privacy score** (0–100) with an explainable breakdown — it
+  penalizes known trackers still reaching the machine via *allowed* queries.
+
+Attribution is read-time only; it never touches DNS resolution. Unknown/long-tail
+domains simply show no badge.
+
+**Refresh the dataset:** `./scripts/build-tracker-db.sh` (re-compiles
+`core/internal/tracker/tracker_db.json`), then rebuild the daemon binary.
+
 ## Status
 
 Early scaffold. The Go core compiles and runs a working DNS sinkhole with metrics and an
