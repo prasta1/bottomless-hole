@@ -168,7 +168,7 @@ export default function App() {
 
       {error && <div className="banner error">{error}</div>}
 
-      <section className="cards">
+      <section className="cards cards-primary">
         <PrivacyScoreCard data={trackers ?? undefined} />
         <Card
           label={`Queries (${rangeLabel})`}

@@ -32,6 +32,9 @@ export function WhoIsWatchingPanel({ data }: { data?: TrackersResponse }) {
   return (
     <section className="panel">
       <h2>Who's watching you</h2>
+      <p className="panel-note">
+        Ranked by blocked requests, sampled from the window's most active domains.
+      </p>
       {!data || data.companies.length === 0 ? (
         <p className="empty">No trackers attributed yet.</p>
       ) : (

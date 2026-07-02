@@ -218,7 +218,10 @@ footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 2
 }
 
 /* Privacy intelligence: score card, company panel, attribution chips. */
-.cards { grid-template-columns: repeat(5, 1fr); }
+/* Scoped to the primary row (5 cards); leaves other .cards grids (e.g. the
+   domain drill-down) on the base 4-column layout. */
+.cards-primary { grid-template-columns: repeat(5, 1fr); }
+.panel-note { color: var(--muted); font-size: 11px; margin: -4px 0 10px; }
 .card.score { cursor: pointer; }
 .card.score.good .card-value { color: var(--accent); }
 .card.score.warn .card-value { color: #bf8700; }
