@@ -39,8 +39,11 @@ failures.
 - **Encrypted upstream** — clean queries are forwarded over DNS-over-HTTPS, so your
   browsing lookups aren't visible to the local network / ISP.
 - **Metrics** — total queries, % blocked, top blocked domains, top clients, and a live
-  query log.
+  query log, all in labeled tables.
 - **Pause / kill switch** from the desktop app.
+- **Native macOS dashboard** — a standard menu bar with keyboard shortcuts, right-click
+  actions on any domain (whitelist / blacklist in one click), a Light/Dark theme that
+  follows the system appearance, and window size/position that persists across launches.
 
 ## Repo layout
 
