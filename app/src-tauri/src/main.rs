@@ -6,8 +6,94 @@
 // to the daemon over its local HTTP API (127.0.0.1:8353) — see ../src/api.ts.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use tauri::{
+    menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+    Emitter,
+};
+
+/// Build the standard macOS menu bar. Without this, Tauri v2 ships no menu at all —
+/// which also means the OS-level Cut/Copy/Paste/Select-All shortcuts never reach the
+/// webview's text fields. App-specific actions live under the "Blocking" submenu and
+/// emit events the React frontend listens for (see App.tsx).
+fn build_menu(handle: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    // App menu (macOS shows this first, under the bold app name).
+    let app_menu = SubmenuBuilder::new(handle, "BottomlessHole")
+        .about(Some(AboutMetadata::default()))
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+
+    // Standard editing commands so Cmd+X/C/V/A work in the search and rule inputs.
+    let edit_menu = SubmenuBuilder::new(handle, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("menu:focus-search", "Find Domain…")
+                .accelerator("CmdOrCtrl+F")
+                .build(handle)?,
+        )
+        .build()?;
+
+    // App-specific actions, surfaced in the menu bar for discoverability.
+    let blocking_menu = SubmenuBuilder::new(handle, "Blocking")
+        .item(
+            &MenuItemBuilder::with_id("menu:toggle-blocking", "Pause / Resume Blocking")
+                .accelerator("CmdOrCtrl+Shift+B")
+                .build(handle)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("menu:refresh", "Refresh Now")
+                .accelerator("CmdOrCtrl+R")
+                .build(handle)?,
+        )
+        .build()?;
+
+    let view_menu = SubmenuBuilder::new(handle, "View").fullscreen().build()?;
+
+    let window_menu = SubmenuBuilder::new(handle, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .close_window()
+        .build()?;
+
+    MenuBuilder::new(handle)
+        .items(&[&app_menu, &edit_menu, &blocking_menu, &view_menu, &window_menu])
+        .build()
+}
+
 fn main() {
     tauri::Builder::default()
+        // Persist window size/position/state across launches.
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .menu(build_menu)
+        .on_menu_event(|app, event| {
+            // Forward app-specific menu clicks to the frontend, which owns the state.
+            match event.id().as_ref() {
+                "menu:toggle-blocking" => {
+                    let _ = app.emit("menu:toggle-blocking", ());
+                }
+                "menu:refresh" => {
+                    let _ = app.emit("menu:refresh", ());
+                }
+                "menu:focus-search" => {
+                    let _ = app.emit("menu:focus-search", ());
+                }
+                _ => {}
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running BottomlessHole");
 }

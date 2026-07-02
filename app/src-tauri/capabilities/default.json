@@ -4,6 +4,7 @@
   "description": "Core permissions for the dashboard window.",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "window-state:default"
   ]
 }
