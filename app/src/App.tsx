@@ -12,7 +12,9 @@ import {
   NewDomain,
   Bucket,
   DomainDetail as DomainDetailData,
+  TrackersResponse,
 } from "./api";
+import { PrivacyScoreCard, WhoIsWatchingPanel } from "./WhoIsWatching";
 
 /** Turn an ISO 3166-1 alpha-2 country code (e.g. "US") into its flag emoji. */
 function flagEmoji(code?: string): string {
@@ -54,6 +56,7 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [tops, setTops] = useState<Toplists | null>(null);
+  const [trackers, setTrackers] = useState<TrackersResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState("24h");
   const [selected, setSelected] = useState<string | null>(null); // domain drill-down
@@ -68,9 +71,13 @@ export default function App() {
         api.stats(range),
         api.toplists(range),
       ]);
+      // Trackers is additive — a missing/failed endpoint (e.g. an older daemon
+      // build without /api/trackers) must not blank the core dashboard.
+      const tr = await api.trackers(range).catch(() => null);
       setStatus(s);
       setStats(st);
       setTops(tp);
+      setTrackers(tr);
       setError(null);
     } catch (e) {
       setError(
@@ -161,7 +168,8 @@ export default function App() {
 
       {error && <div className="banner error">{error}</div>}
 
-      <section className="cards">
+      <section className="cards cards-primary">
+        <PrivacyScoreCard data={trackers ?? undefined} />
         <Card
           label={`Queries (${rangeLabel})`}
           value={stats?.summary.total.toLocaleString() ?? "—"}
@@ -202,6 +210,8 @@ export default function App() {
           countLabel="Queries"
         />
       </div>
+
+      <WhoIsWatchingPanel data={trackers ?? undefined} />
 
       <NewDomainsPanel onSelect={setSelected} onContext={openContext} />
       <RulesPanel />
@@ -385,6 +395,11 @@ function TopList({
                   </span>
                 ) : (
                   e.key
+                )}
+                {e.owner && (
+                  <span className="chip owner" title={(e.categories ?? []).join(", ")}>
+                    {e.owner}
+                  </span>
                 )}
               </span>
               <span className="count">{e.count.toLocaleString()}</span>

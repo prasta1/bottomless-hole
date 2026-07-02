@@ -21,6 +21,7 @@ import (
 	"github.com/prasta1/bottomlesshole/core/internal/metrics"
 	"github.com/prasta1/bottomlesshole/core/internal/resolver"
 	"github.com/prasta1/bottomlesshole/core/internal/rules"
+	"github.com/prasta1/bottomlesshole/core/internal/tracker"
 )
 
 // version is overridable at build time with -ldflags "-X main.version=...".
@@ -72,11 +73,14 @@ func main() {
 	// Geolocation for blocked domains (optional; disabled if the DB is absent).
 	locator := geo.New(cfg.Geo.DBPath, res)
 
+	// Tracker attribution for the privacy-intelligence view (embedded dataset).
+	classifier := tracker.Default()
+
 	// Blocklist updater.
 	updater := blocklist.NewUpdater(engine, cfg.Blocklists)
 
 	// HTTP API.
-	apiSrv := api.New(cfg.API.Listen, store, updater, engine, dnsSrv, ruleStore, locator, version)
+	apiSrv := api.New(cfg.API.Listen, store, updater, engine, dnsSrv, ruleStore, locator, classifier, version)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

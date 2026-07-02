@@ -174,6 +174,30 @@ func (s *Store) TopClients(window time.Duration, limit int) ([]TopEntry, error) 
 	return s.topBy("client", false, window, limit)
 }
 
+// TopAllowed returns the most-frequently-*allowed* (not blocked) domains in the
+// window, from the raw query log. Used by the privacy score to find known
+// trackers still reaching this machine. Raw-only: the score uses short windows,
+// and the daily rollups don't separate allowed-vs-blocked per domain.
+func (s *Store) TopAllowed(window time.Duration, limit int) ([]TopEntry, error) {
+	since := time.Now().Add(-window).Unix()
+	rows, err := s.db.Query(
+		`SELECT name, COUNT(*) c FROM queries WHERE ts >= ? AND blocked = 0
+		 GROUP BY name ORDER BY c DESC LIMIT ?`, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TopEntry
+	for rows.Next() {
+		var e TopEntry
+		if err := rows.Scan(&e.Key, &e.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) topBy(col string, blockedOnly bool, window time.Duration, limit int) ([]TopEntry, error) {
 	since := time.Now().Add(-window).Unix()
 	q := fmt.Sprintf(

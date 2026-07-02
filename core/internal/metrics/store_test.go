@@ -71,3 +71,36 @@ func TestRollupLongWindow(t *testing.T) {
 		t.Errorf("series buckets = %d, want 3 (days -3, -1, today)", len(ser))
 	}
 }
+
+func TestTopAllowed(t *testing.T) {
+	s, err := Open(t.TempDir()+"/test.db", time.Hour, 90*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now()
+	log := func(name string, blocked bool, n int) {
+		for i := 0; i < n; i++ {
+			if err := s.Log(QueryRecord{Time: now, Client: "127.0.0.1", Name: name, QType: "A", Blocked: blocked, Reason: "x"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	log("tracker.example.", false, 3) // allowed  -> counts
+	log("tracker.example.", true, 1)  // blocked  -> ignored
+	log("ads.example.", true, 5)      // all blocked -> absent
+	log("cdn.example.", false, 2)     // allowed  -> counts
+
+	top, err := s.TopAllowed(time.Hour, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, e := range top {
+		got[e.Key] = e.Count
+	}
+	if len(top) != 2 || got["tracker.example."] != 3 || got["cdn.example."] != 2 {
+		t.Errorf("TopAllowed = %+v, want tracker=3, cdn=2, no ads", top)
+	}
+}

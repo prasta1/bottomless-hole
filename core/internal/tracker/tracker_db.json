@@ -1,0 +1,14 @@
+{
+  "doubleclick.net": {"owner":"Google","parent":"Google","categories":["Advertising"],"prevalence":0.82,"fingerprinting":false},
+  "google-analytics.com": {"owner":"Google","parent":"Google","categories":["Analytics"],"prevalence":0.7,"fingerprinting":false},
+  "googletagmanager.com": {"owner":"Google","parent":"Google","categories":["Tag Manager"],"prevalence":0.6,"fingerprinting":false},
+  "googlesyndication.com": {"owner":"Google","parent":"Google","categories":["Advertising"],"prevalence":0.5,"fingerprinting":false},
+  "facebook.net": {"owner":"Meta","parent":"Meta","categories":["Social Network"],"prevalence":0.4,"fingerprinting":true},
+  "facebook.com": {"owner":"Meta","parent":"Meta","categories":["Social Network"],"prevalence":0.45,"fingerprinting":true},
+  "amazon-adsystem.com": {"owner":"Amazon","parent":"Amazon","categories":["Advertising"],"prevalence":0.3,"fingerprinting":false},
+  "scorecardresearch.com": {"owner":"Comscore","parent":"Comscore","categories":["Analytics"],"prevalence":0.2,"fingerprinting":false},
+  "adnxs.com": {"owner":"Microsoft","parent":"Microsoft","categories":["Advertising"],"prevalence":0.25,"fingerprinting":false},
+  "criteo.com": {"owner":"Criteo","parent":"Criteo","categories":["Advertising"],"prevalence":0.2,"fingerprinting":true},
+  "hotjar.com": {"owner":"Hotjar","parent":"Hotjar","categories":["Session Replay"],"prevalence":0.1,"fingerprinting":true},
+  "doubleverify.com": {"owner":"DoubleVerify","parent":"DoubleVerify","categories":["Ad Fraud"],"prevalence":0.1,"fingerprinting":true}
+}
