@@ -43,6 +43,9 @@ export interface QueryRecord {
   QType: string;
   Blocked: boolean;
   Reason: string;
+  owner?: string;
+  categories?: string[];
+  known?: boolean;
 }
 
 export interface TopEntry {
@@ -50,6 +53,9 @@ export interface TopEntry {
   count: number;
   country?: string; // English country name, e.g. "United States" (blocked domains only)
   country_code?: string; // ISO 3166-1 alpha-2, e.g. "US"
+  owner?: string; // operating company, e.g. "Google" (known trackers only)
+  categories?: string[]; // e.g. ["Advertising"]
+  known?: boolean; // true if the domain was attributed to a tracker entity
 }
 
 export interface NewDomain {
@@ -64,6 +70,28 @@ export interface NewDomain {
 export interface Toplists {
   top_blocked: TopEntry[];
   top_clients: TopEntry[];
+}
+
+export interface TrackerCompany {
+  owner: string;
+  parent?: string;
+  categories?: string[];
+  blocked: number;
+  distinct_domains: number;
+  examples: string[];
+  prevalence: number;
+  fingerprinting: boolean;
+}
+
+export interface PrivacyFactor {
+  label: string;
+  delta: number;
+}
+
+export interface TrackersResponse {
+  score: number;
+  factors: PrivacyFactor[];
+  companies: TrackerCompany[];
 }
 
 export interface SourceStatus {
@@ -112,6 +140,8 @@ export const api = {
       `/api/domain?name=${encodeURIComponent(name)}&window=${window}`
     ),
   toplists: (window = "24h") => get<Toplists>(`/api/toplists?window=${window}`),
+  trackers: (window = "24h") =>
+    get<TrackersResponse>(`/api/trackers?window=${window}`),
   newDomains: async (days = 7, limit = 50) =>
     (await get<NewDomain[] | null>(
       `/api/new-domains?days=${days}&limit=${limit}`
