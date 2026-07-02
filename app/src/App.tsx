@@ -1,4 +1,5 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   api,
   Status,
@@ -30,6 +31,16 @@ function relTime(unixSec: number): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+/** Where a right-click happened, and on which domain, for the context menu. */
+type ContextTarget = { domain: string; x: number; y: number };
+
+/** Focus + select the query-log search field (Cmd+F / Find Domain menu item). */
+function focusSearch() {
+  const el = document.getElementById("domain-search") as HTMLInputElement | null;
+  el?.focus();
+  el?.select();
+}
+
 // Trend ranges. Values are Go durations the daemon parses; the long ranges
 // (30d/60d) are served from daily rollups rather than the raw query log.
 const RANGES = [
@@ -46,6 +57,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState("24h");
   const [selected, setSelected] = useState<string | null>(null); // domain drill-down
+  const [ctx, setCtx] = useState<ContextTarget | null>(null); // right-click menu
+  const [toast, setToast] = useState<string | null>(null); // transient status line
   const rangeLabel = RANGES.find((r) => r.value === range)?.label ?? "24h";
 
   const refresh = useCallback(async () => {
@@ -72,12 +85,52 @@ export default function App() {
     return () => clearInterval(t);
   }, [refresh]);
 
-  const togglePause = async () => {
+  const togglePause = useCallback(async () => {
     if (!status) return;
     if (status.paused) await api.resume();
     else await api.pause();
     refresh();
-  };
+  }, [status, refresh]);
+
+  const openContext = useCallback((domain: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    setCtx({ domain, x: e.clientX, y: e.clientY });
+  }, []);
+
+  // Auto-dismiss the toast — routine actions get a subtle status line, not a dialog.
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Latest handlers, so the once-registered menu listeners never call stale closures.
+  const handlers = useRef({ togglePause, refresh });
+  handlers.current = { togglePause, refresh };
+
+  // Bridge the native menu bar (main.rs) to app actions, plus a keyboard fallback so
+  // the same shortcuts work in `npm run dev` (a plain browser with no native menu).
+  useEffect(() => {
+    const unlisten: Array<() => void> = [];
+    if ("__TAURI_INTERNALS__" in window) {
+      Promise.all([
+        listen("menu:toggle-blocking", () => handlers.current.togglePause()),
+        listen("menu:refresh", () => handlers.current.refresh()),
+        listen("menu:focus-search", focusSearch),
+      ]).then((fns) => unlisten.push(...fns));
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        focusSearch();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      unlisten.forEach((u) => u());
+    };
+  }, []);
 
   return (
     <div className="app">
@@ -138,11 +191,19 @@ export default function App() {
           title="Top blocked domains"
           entries={tops?.top_blocked}
           onSelect={setSelected}
+          onContext={openContext}
+          keyLabel="Domain"
+          countLabel="Blocks"
         />
-        <TopList title="Top clients" entries={tops?.top_clients} />
+        <TopList
+          title="Top clients"
+          entries={tops?.top_clients}
+          keyLabel="Client"
+          countLabel="Queries"
+        />
       </div>
 
-      <NewDomainsPanel onSelect={setSelected} />
+      <NewDomainsPanel onSelect={setSelected} onContext={openContext} />
       <RulesPanel />
       <BlocklistsPanel />
       <QueryLog onSelect={setSelected} />
@@ -152,6 +213,21 @@ export default function App() {
 
       {selected && (
         <DomainDetail name={selected} onClose={() => setSelected(null)} />
+      )}
+
+      {ctx && (
+        <DomainContextMenu
+          target={ctx}
+          onClose={() => setCtx(null)}
+          onSelect={setSelected}
+          onToast={setToast}
+        />
+      )}
+
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
       )}
     </div>
   );
@@ -267,10 +343,16 @@ function TopList({
   title,
   entries,
   onSelect,
+  onContext,
+  keyLabel = "Domain",
+  countLabel = "Count",
 }: {
   title: string;
   entries?: TopEntry[];
   onSelect?: (name: string) => void;
+  onContext?: (domain: string, e: React.MouseEvent) => void;
+  keyLabel?: string;
+  countLabel?: string;
 }) {
   return (
     <section className="panel">
@@ -279,18 +361,31 @@ function TopList({
         <p className="empty">No data yet.</p>
       ) : (
         <ol className="toplist">
+          <li className="toplist-head">
+            <span>{keyLabel}</span>
+            <span className="count">{countLabel}</span>
+          </li>
           {entries.map((e) => (
             <li key={e.key}>
-              <span
-                className={onSelect ? "mono clickable" : "mono"}
-                onClick={onSelect ? () => onSelect(e.key) : undefined}
-              >
+              <span className="mono">
                 {e.country_code && (
                   <span className="flag" title={e.country}>
                     {flagEmoji(e.country_code)}{" "}
                   </span>
                 )}
-                {e.key}
+                {onSelect ? (
+                  <span
+                    className="clickable"
+                    onClick={() => onSelect(e.key)}
+                    onContextMenu={
+                      onContext ? (ev) => onContext(e.key, ev) : undefined
+                    }
+                  >
+                    {e.key}
+                  </span>
+                ) : (
+                  e.key
+                )}
               </span>
               <span className="count">{e.count.toLocaleString()}</span>
             </li>
@@ -434,7 +529,13 @@ function BlocklistsPanel() {
 
 // NewDomainsPanel lists domains first seen recently — good for spotting a device
 // that just started talking to something unexpected. Blocked ones are new trackers.
-function NewDomainsPanel({ onSelect }: { onSelect?: (name: string) => void }) {
+function NewDomainsPanel({
+  onSelect,
+  onContext,
+}: {
+  onSelect?: (name: string) => void;
+  onContext?: (domain: string, e: React.MouseEvent) => void;
+}) {
   const [rows, setRows] = useState<NewDomain[]>([]);
 
   useEffect(() => {
@@ -457,19 +558,36 @@ function NewDomainsPanel({ onSelect }: { onSelect?: (name: string) => void }) {
         <p className="empty">Nothing new yet.</p>
       ) : (
         <table className="querylog">
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Status</th>
+              <th>Hits</th>
+              <th>First seen</th>
+            </tr>
+          </thead>
           <tbody>
             {rows.map((d) => (
               <tr key={d.name} className={d.blocked ? "blocked" : ""}>
-                <td
-                  className={onSelect ? "mono clickable" : "mono"}
-                  onClick={onSelect ? () => onSelect(d.name) : undefined}
-                >
+                <td className="mono">
                   {d.country_code && (
                     <span className="flag" title={d.country}>
                       {flagEmoji(d.country_code)}{" "}
                     </span>
                   )}
-                  {d.name}
+                  {onSelect ? (
+                    <span
+                      className="clickable"
+                      onClick={() => onSelect(d.name)}
+                      onContextMenu={
+                        onContext ? (ev) => onContext(d.name, ev) : undefined
+                      }
+                    >
+                      {d.name}
+                    </span>
+                  ) : (
+                    d.name
+                  )}
                 </td>
                 <td>{d.blocked ? "blocked" : "allowed"}</td>
                 <td>{d.count.toLocaleString()}×</td>
@@ -505,7 +623,9 @@ function QueryLog({ onSelect }: { onSelect?: (name: string) => void }) {
       <div className="panel-head">
         <h2>Recent queries</h2>
         <input
+          id="domain-search"
           className="search"
+          type="search"
           placeholder="Search domain…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -515,6 +635,14 @@ function QueryLog({ onSelect }: { onSelect?: (name: string) => void }) {
         <p className="empty">{q ? "No matching queries." : "No queries yet."}</p>
       ) : (
         <table className="querylog">
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Type</th>
+              <th>Client</th>
+              <th>Status</th>
+            </tr>
+          </thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={i} className={r.Blocked ? "blocked" : ""}>
@@ -566,11 +694,107 @@ function ReportPanel({
   );
 }
 
+// DomainContextMenu is the right-click menu on any domain row: open its detail,
+// copy it, or add it straight to the allow/block rules. Dismisses on outside click,
+// Esc, scroll, or resize — the standard macOS context-menu lifecycle.
+function DomainContextMenu({
+  target,
+  onClose,
+  onSelect,
+  onToast,
+}: {
+  target: ContextTarget;
+  onClose: () => void;
+  onSelect: (name: string) => void;
+  onToast: (msg: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    ref.current?.focus();
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+
+  const addRule = async (kind: "allow" | "block") => {
+    const list = kind === "allow" ? "allowlist" : "blocklist";
+    try {
+      await api.addRule(kind, target.domain);
+      onToast(`Added ${target.domain} to ${list}`);
+    } catch {
+      onToast(`Couldn't add ${target.domain} to ${list}`);
+    }
+    onClose();
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(target.domain);
+      onToast("Copied domain");
+    } catch {
+      /* clipboard unavailable — nothing to do */
+    }
+    onClose();
+  };
+
+  // Nudge the menu inward so it never opens off the right/bottom edge.
+  const style: React.CSSProperties = {
+    left: Math.min(target.x, window.innerWidth - 220),
+    top: Math.min(target.y, window.innerHeight - 170),
+  };
+
+  return (
+    <div
+      ref={ref}
+      className="context-menu"
+      style={style}
+      role="menu"
+      tabIndex={-1}
+      aria-label={`Actions for ${target.domain}`}
+    >
+      <button
+        role="menuitem"
+        onClick={() => {
+          onSelect(target.domain);
+          onClose();
+        }}
+      >
+        Open details
+      </button>
+      <button role="menuitem" onClick={copy}>
+        Copy domain
+      </button>
+      <div className="context-sep" />
+      <button role="menuitem" onClick={() => addRule("allow")}>
+        Add to allowlist
+      </button>
+      <button role="menuitem" onClick={() => addRule("block")}>
+        Add to blocklist
+      </button>
+    </div>
+  );
+}
+
 // DomainDetail is the drill-down overlay: a domain's totals, per-day history,
 // server country, and recent hits. Opened by clicking a domain anywhere.
 function DomainDetail({ name, onClose }: { name: string; onClose: () => void }) {
   const [data, setData] = useState<DomainDetailData | null>(null);
   const [err, setErr] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setData(null);
@@ -578,9 +802,45 @@ function DomainDetail({ name, onClose }: { name: string; onClose: () => void }) 
     api.domain(name).then(setData).catch(() => setErr(true));
   }, [name]);
 
+  // Move focus into the dialog and let Esc dismiss it. Tab is trapped inside so
+  // keyboard focus can't wander back to the (inert) dashboard behind the overlay.
+  useEffect(() => {
+    dialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button, input, [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Details for ${name}`}
+        tabIndex={-1}
+      >
         <div className="panel-head">
           <h2 className="mono">
             {data?.country_code && (
@@ -618,6 +878,13 @@ function DomainDetail({ name, onClose }: { name: string; onClose: () => void }) 
               <p className="empty">No recent hits.</p>
             ) : (
               <table className="querylog">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Type</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {data.recent.map((r, i) => (
                     <tr key={i} className={r.Blocked ? "blocked" : ""}>
