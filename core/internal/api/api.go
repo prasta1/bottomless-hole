@@ -117,7 +117,23 @@ func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, orEmpty(recs))
+	// enrichedQuery embeds the raw record (capitalized JSON keys) and adds the
+	// operating company when the domain is a known tracker.
+	type enrichedQuery struct {
+		metrics.QueryRecord
+		Owner      string   `json:"owner,omitempty"`
+		Categories []string `json:"categories,omitempty"`
+		Known      bool     `json:"known,omitempty"`
+	}
+	out := make([]enrichedQuery, 0, len(recs))
+	for _, rec := range recs {
+		eq := enrichedQuery{QueryRecord: rec}
+		if a := s.tracker.Lookup(rec.Name); a.Known {
+			eq.Owner, eq.Categories, eq.Known = a.Owner, a.Categories, true
+		}
+		out = append(out, eq)
+	}
+	writeJSON(w, out)
 }
 
 // handleDomain returns a single domain's history: totals, per-day series, recent
@@ -196,7 +212,7 @@ func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"top_blocked": s.withGeo(blocked), "top_clients": orEmpty(clients)})
+	writeJSON(w, map[string]any{"top_blocked": s.enrichTop(blocked), "top_clients": orEmpty(clients)})
 }
 
 // handleTrackers returns the privacy-intelligence view for the window: which
@@ -219,18 +235,22 @@ func (s *Server) handleTrackers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, buildTrackers(blocked, allowed, s.tracker, 5))
 }
 
-// geoEntry is a top-blocked entry annotated with the country its server sits in.
+// geoEntry is a top-blocked entry annotated with the country its server sits in
+// and the company operating the domain (when it's a known tracker).
 type geoEntry struct {
-	Key         string `json:"key"`
-	Count       int64  `json:"count"`
-	Country     string `json:"country,omitempty"`
-	CountryCode string `json:"country_code,omitempty"`
+	Key         string   `json:"key"`
+	Count       int64    `json:"count"`
+	Country     string   `json:"country,omitempty"`
+	CountryCode string   `json:"country_code,omitempty"`
+	Owner       string   `json:"owner,omitempty"`
+	Categories  []string `json:"categories,omitempty"`
+	Known       bool     `json:"known,omitempty"`
 }
 
-// withGeo annotates blocked entries with country info. Country is empty until
-// the locator has resolved a domain in the background; the dashboard polls, so
-// entries fill in over a poll or two.
-func (s *Server) withGeo(entries []metrics.TopEntry) []geoEntry {
+// enrichTop annotates top-blocked entries with the server's country and the
+// company operating the domain. Country fills in over a poll or two (the geo
+// locator resolves in the background); attribution is immediate (a static lookup).
+func (s *Server) enrichTop(entries []metrics.TopEntry) []geoEntry {
 	out := make([]geoEntry, 0, len(entries))
 	for _, e := range entries {
 		ge := geoEntry{Key: e.Key, Count: e.Count}
@@ -238,6 +258,9 @@ func (s *Server) withGeo(entries []metrics.TopEntry) []geoEntry {
 			if loc, ok := s.geo.Lookup(e.Key); ok {
 				ge.Country, ge.CountryCode = loc.Name, loc.Code
 			}
+		}
+		if a := s.tracker.Lookup(e.Key); a.Known {
+			ge.Owner, ge.Categories, ge.Known = a.Owner, a.Categories, true
 		}
 		out = append(out, ge)
 	}
@@ -383,7 +406,7 @@ func (s *Server) buildReport(window time.Duration) (map[string]any, error) {
 		"window":      window.String(),
 		"summary":     summary,
 		"series":      orEmpty(series),
-		"top_blocked": s.withGeo(blocked),
+		"top_blocked": s.enrichTop(blocked),
 		"new_domains": orEmpty(newd),
 	}, nil
 }
