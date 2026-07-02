@@ -216,3 +216,24 @@ footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 2
 @media (prefers-reduced-motion: reduce) {
   .toast { animation: none; }
 }
+
+/* Privacy intelligence: score card, company panel, attribution chips. */
+.cards { grid-template-columns: repeat(5, 1fr); }
+.card.score { cursor: pointer; }
+.card.score.good .card-value { color: var(--accent); }
+.card.score.warn .card-value { color: #bf8700; }
+.card.score.bad .card-value { color: var(--danger); }
+.score-factors { list-style: none; padding: 8px 0 0; margin: 8px 0 0; border-top: 1px solid var(--border); }
+.score-factors li { display: flex; justify-content: space-between; font-size: 11px; padding: 3px 0; }
+
+.chip {
+  display: inline-block; font-size: 10px; line-height: 1.4;
+  padding: 1px 6px; margin-left: 6px; border-radius: 9px;
+  background: rgba(46, 160, 67, 0.15); color: var(--accent); vertical-align: middle;
+}
+.chip.owner { background: rgba(31, 111, 235, 0.15); color: #1f6feb; }
+.chip.fp { background: rgba(248, 81, 73, 0.18); color: var(--danger); }
+
+.company-row { align-items: baseline; }
+.company-name { font-weight: 600; }
+.company-domains { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
