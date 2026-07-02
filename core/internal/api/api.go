@@ -15,6 +15,7 @@ import (
 	"github.com/prasta1/bottomlesshole/core/internal/geo"
 	"github.com/prasta1/bottomlesshole/core/internal/metrics"
 	"github.com/prasta1/bottomlesshole/core/internal/rules"
+	"github.com/prasta1/bottomlesshole/core/internal/tracker"
 )
 
 // DNSController is the subset of the DNS server the API drives.
@@ -38,16 +39,17 @@ type Server struct {
 	dns     DNSController
 	rules   *rules.Store
 	geo     *geo.Locator
+	tracker *tracker.Classifier
 	version string
 
 	http *http.Server
 }
 
 // New builds the API server.
-func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.Engine, dns DNSController, ruleStore *rules.Store, locator *geo.Locator, version string) *Server {
+func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.Engine, dns DNSController, ruleStore *rules.Store, locator *geo.Locator, classifier *tracker.Classifier, version string) *Server {
 	s := &Server{
 		store: store, updater: updater, engine: engine,
-		dns: dns, rules: ruleStore, geo: locator, version: version,
+		dns: dns, rules: ruleStore, geo: locator, tracker: classifier, version: version,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.handleStatus)
@@ -56,6 +58,7 @@ func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.E
 	mux.HandleFunc("GET /api/domain", s.handleDomain)
 	mux.HandleFunc("GET /api/new-domains", s.handleNewDomains)
 	mux.HandleFunc("GET /api/toplists", s.handleToplists)
+	mux.HandleFunc("GET /api/trackers", s.handleTrackers)
 	mux.HandleFunc("GET /api/report", s.handleReport)
 	mux.HandleFunc("GET /api/export", s.handleExport)
 	mux.HandleFunc("GET /api/blocklists", s.handleBlocklists)
@@ -194,6 +197,26 @@ func (s *Server) handleToplists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"top_blocked": s.withGeo(blocked), "top_clients": orEmpty(clients)})
+}
+
+// handleTrackers returns the privacy-intelligence view for the window: which
+// companies are profiling this machine (from blocked domains) and an explainable
+// privacy score (from known trackers still reaching it via allowed queries). The
+// rollup covers the top ~500 blocked/allowed domains — enough to capture the
+// high-volume companies that matter.
+func (s *Server) handleTrackers(w http.ResponseWriter, r *http.Request) {
+	window := windowParam(r, 24*time.Hour)
+	blocked, err := s.store.TopBlocked(window, 500)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	allowed, err := s.store.TopAllowed(window, 500)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, buildTrackers(blocked, allowed, s.tracker, 5))
 }
 
 // geoEntry is a top-blocked entry annotated with the country its server sits in.
