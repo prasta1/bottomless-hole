@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"time"
 
@@ -31,8 +32,17 @@ type DNSConfig struct {
 }
 
 type UpstreamConfig struct {
-	DoH       []string `yaml:"doh"`
-	CacheSize int      `yaml:"cache_size"`
+	DoH          []string      `yaml:"doh"`
+	CacheSize    int           `yaml:"cache_size"`
+	ForwardZones []ForwardZone `yaml:"forward_zones"`
+}
+
+// ForwardZone sends queries under Zone to plain-DNS Servers instead of DoH.
+// Needed for private zones (Tailscale MagicDNS, corp VPN domains) that
+// public resolvers answer NXDOMAIN for.
+type ForwardZone struct {
+	Zone    string   `yaml:"zone"`    // domain suffix, e.g. "ts.net"
+	Servers []string `yaml:"servers"` // "host" or "host:port"; port defaults to 53
 }
 
 type APIConfig struct {
@@ -112,6 +122,14 @@ func (c *Config) applyDefaults() {
 	if c.Geo.DBPath == "" {
 		c.Geo.DBPath = "./data/geoip/dbip-country-lite.mmdb"
 	}
+	for _, z := range c.Upstream.ForwardZones {
+		for i, s := range z.Servers {
+			// JoinHostPort also brackets bare IPv6 literals correctly.
+			if _, _, err := net.SplitHostPort(s); err != nil {
+				z.Servers[i] = net.JoinHostPort(s, "53")
+			}
+		}
+	}
 }
 
 func (c *Config) validate() error {
@@ -125,6 +143,14 @@ func (c *Config) validate() error {
 		case "hosts", "abp", "domains":
 		default:
 			return fmt.Errorf("blocklist %q: unknown format %q", s.Name, s.Format)
+		}
+	}
+	for _, z := range c.Upstream.ForwardZones {
+		if z.Zone == "" {
+			return fmt.Errorf("upstream.forward_zones: zone must not be empty")
+		}
+		if len(z.Servers) == 0 {
+			return fmt.Errorf("upstream.forward_zones: zone %q has no servers", z.Zone)
 		}
 	}
 	return nil

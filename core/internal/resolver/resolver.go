@@ -1,5 +1,7 @@
 // Package resolver forwards allowed DNS queries upstream over DNS-over-HTTPS,
-// with a small in-memory TTL cache.
+// with a small in-memory TTL cache. Queries under a configured forward zone
+// (e.g. a Tailscale tailnet's "ts.net") are instead sent to that zone's
+// plain-DNS servers, since public resolvers answer NXDOMAIN for private names.
 package resolver
 
 import (
@@ -16,10 +18,20 @@ import (
 	"github.com/prasta1/bottomlesshole/core/internal/bootstrap"
 )
 
+// ForwardZone routes queries for names under Zone to plain-DNS Servers
+// instead of the DoH upstreams. Servers are tried in order.
+type ForwardZone struct {
+	Zone    string   // domain suffix, e.g. "ts.net"
+	Servers []string // "host:port" plain-DNS server addresses
+}
+
 // Resolver forwards queries to one of several DoH endpoints and caches answers.
 type Resolver struct {
 	endpoints []string
+	zones     []ForwardZone
 	client    *http.Client
+	udp       *dns.Client
+	tcp       *dns.Client
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry
@@ -31,16 +43,19 @@ type cacheEntry struct {
 	expires time.Time
 }
 
-// New builds a Resolver over the given DoH endpoints.
-func New(endpoints []string, cacheSize int) *Resolver {
+// New builds a Resolver over the given DoH endpoints and forward zones.
+func New(endpoints []string, zones []ForwardZone, cacheSize int) *Resolver {
 	if cacheSize <= 0 {
 		cacheSize = 4096
 	}
 	return &Resolver{
 		endpoints: endpoints,
+		zones:     zones,
 		// Resolve DoH endpoint hostnames via bootstrap DNS, not the system
 		// resolver (which is this daemon once system DNS points here).
 		client: bootstrap.HTTPClient(5 * time.Second),
+		udp:    &dns.Client{Net: "udp"},
+		tcp:    &dns.Client{Net: "tcp"},
 		cache:  make(map[string]cacheEntry, cacheSize),
 		limit:  cacheSize,
 	}
@@ -64,6 +79,12 @@ func (r *Resolver) Resolve(ctx context.Context, req *dns.Msg) (*dns.Msg, error) 
 }
 
 func (r *Resolver) forward(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
+	if len(req.Question) > 0 {
+		if z := r.zoneFor(req.Question[0].Name); z != nil {
+			return r.forwardPlain(ctx, z, req)
+		}
+	}
+
 	packed, err := req.Pack()
 	if err != nil {
 		return nil, err
@@ -78,6 +99,36 @@ func (r *Resolver) forward(ctx context.Context, req *dns.Msg) (*dns.Msg, error) 
 		return resp, nil
 	}
 	return nil, fmt.Errorf("all upstreams failed: %w", lastErr)
+}
+
+// zoneFor returns the first forward zone containing name, or nil.
+// IsSubDomain compares whole labels case-insensitively, so "notts.net"
+// does not match zone "ts.net".
+func (r *Resolver) zoneFor(name string) *ForwardZone {
+	for i := range r.zones {
+		if dns.IsSubDomain(dns.Fqdn(r.zones[i].Zone), name) {
+			return &r.zones[i]
+		}
+	}
+	return nil
+}
+
+// forwardPlain sends req to the zone's servers in order over UDP,
+// retrying over TCP when an answer comes back truncated.
+func (r *Resolver) forwardPlain(ctx context.Context, z *ForwardZone, req *dns.Msg) (*dns.Msg, error) {
+	var lastErr error
+	for _, srv := range z.Servers {
+		resp, _, err := r.udp.ExchangeContext(ctx, req, srv)
+		if err == nil && resp.Truncated {
+			resp, _, err = r.tcp.ExchangeContext(ctx, req, srv)
+		}
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return resp, nil
+	}
+	return nil, fmt.Errorf("forward zone %s: all servers failed: %w", z.Zone, lastErr)
 }
 
 func (r *Resolver) postDoH(ctx context.Context, endpoint string, packed []byte) (*dns.Msg, error) {

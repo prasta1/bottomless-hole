@@ -15,6 +15,12 @@ upstream:
     - "https://dns.google/dns-query"
   # In-memory cache size (number of entries) for upstream answers.
   cache_size: 4096
+  # Split DNS: names under these zones are resolved via plain-DNS servers
+  # instead of DoH. Needed for private zones that public resolvers answer
+  # NXDOMAIN for (Tailscale MagicDNS, corp VPN domains). Port defaults to 53.
+  # forward_zones:
+  #   - zone: "ts.net"
+  #     servers: ["100.100.100.100"]
 
 api:
   # Local HTTP API consumed by the desktop app. Localhost only.

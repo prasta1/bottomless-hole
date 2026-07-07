@@ -67,7 +67,11 @@ func main() {
 	defer ruleStore.Close()
 
 	// Upstream resolver + DNS server.
-	res := resolver.New(cfg.Upstream.DoH, cfg.Upstream.CacheSize)
+	zones := make([]resolver.ForwardZone, 0, len(cfg.Upstream.ForwardZones))
+	for _, z := range cfg.Upstream.ForwardZones {
+		zones = append(zones, resolver.ForwardZone{Zone: z.Zone, Servers: z.Servers})
+	}
+	res := resolver.New(cfg.Upstream.DoH, zones, cfg.Upstream.CacheSize)
 	dnsSrv := dnsserver.New(engine, res, store, cfg.DNS.BlockMode)
 
 	// Geolocation for blocked domains (optional; disabled if the DB is absent).
