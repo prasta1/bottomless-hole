@@ -406,6 +406,37 @@ func (s *Store) Series(window, step time.Duration) ([]Bucket, error) {
 	return out, rows.Err()
 }
 
+// HourBucket is one hour-of-day slot (0-23, local time) in the daily-rhythm profile.
+type HourBucket struct {
+	Hour    int   `json:"hour"`
+	Total   int64 `json:"total"`
+	Blocked int64 `json:"blocked"`
+}
+
+// HourlyProfile aggregates queries by local hour of day over the window. Raw-log
+// only — the daily rollups have no sub-day resolution — so the effective window
+// is capped at the raw retention regardless of how long a window is requested.
+func (s *Store) HourlyProfile(window time.Duration) ([]HourBucket, error) {
+	since := time.Now().Add(-window).Unix()
+	rows, err := s.db.Query(
+		`SELECT CAST(strftime('%H', ts, 'unixepoch', 'localtime') AS INTEGER) AS h,
+		        COUNT(*), COALESCE(SUM(blocked),0)
+		 FROM queries WHERE ts >= ? GROUP BY h ORDER BY h`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HourBucket
+	for rows.Next() {
+		var b HourBucket
+		if err := rows.Scan(&b.Hour, &b.Total, &b.Blocked); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
 // Prune deletes query rows older than the retention window. Meant to run on a timer.
 func (s *Store) Prune(ctx context.Context) error {
 	cutoff := time.Now().Add(-s.retention).Unix()

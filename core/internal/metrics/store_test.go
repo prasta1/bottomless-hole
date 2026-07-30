@@ -104,3 +104,42 @@ func TestTopAllowed(t *testing.T) {
 		t.Errorf("TopAllowed = %+v, want tracker=3, cdn=2, no ads", top)
 	}
 }
+
+// TestHourlyProfile verifies queries bucket by local hour of day, blocked counts
+// are carried per bucket, and rows outside the window are excluded.
+func TestHourlyProfile(t *testing.T) {
+	s, err := Open(t.TempDir()+"/test.db", 7*24*time.Hour, 90*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Pin two distinct local hours today; use an old row to test window exclusion.
+	// time.Date in time.Local (not Truncate, which floors in UTC) so the hours
+	// land where the localtime bucketing expects them.
+	n := time.Now()
+	base := time.Date(n.Year(), n.Month(), n.Day(), 3, 0, 0, 0, time.Local) // 03:00 local today
+	log := func(ts time.Time, blocked bool, n int) {
+		for i := 0; i < n; i++ {
+			if err := s.Log(QueryRecord{Time: ts, Client: "127.0.0.1", Name: "x.example.", QType: "A", Blocked: blocked, Reason: "x"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	log(base, false, 4)                       // 03:00 -> 4 total, 0 blocked
+	log(base.Add(2*time.Hour), true, 3)       // 05:00 -> 3 total, 3 blocked
+	log(base.Add(-30*24*time.Hour), false, 9) // outside a 7d window -> excluded
+
+	got, err := s.HourlyProfile(7 * 24 * time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byHour := map[int]HourBucket{}
+	for _, b := range got {
+		byHour[b.Hour] = b
+	}
+	if len(got) != 2 || byHour[3].Total != 4 || byHour[3].Blocked != 0 ||
+		byHour[5].Total != 3 || byHour[5].Blocked != 3 {
+		t.Errorf("HourlyProfile = %+v, want hour 3 = 4/0 and hour 5 = 3/3", got)
+	}
+}

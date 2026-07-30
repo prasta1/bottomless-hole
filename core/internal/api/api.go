@@ -60,6 +60,7 @@ func New(addr string, store *metrics.Store, updater Updater, engine *blocklist.E
 	mux.HandleFunc("GET /api/toplists", s.handleToplists)
 	mux.HandleFunc("GET /api/trackers", s.handleTrackers)
 	mux.HandleFunc("GET /api/report", s.handleReport)
+	mux.HandleFunc("GET /api/insights", s.handleInsights)
 	mux.HandleFunc("GET /api/export", s.handleExport)
 	mux.HandleFunc("GET /api/blocklists", s.handleBlocklists)
 	mux.HandleFunc("POST /api/blocklists/update", s.handleBlocklistUpdate)
@@ -348,6 +349,35 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, rep)
+}
+
+// handleInsights returns the trends digest for the Insights tab: daily activity
+// series (rollup-backed, so it spans beyond raw retention), the retry-storm
+// toplist (blocked domains ranked by how hard clients re-query them), and the
+// hour-of-day rhythm profile (raw-log only, so capped at raw retention).
+func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
+	window := windowParam(r, 30*24*time.Hour)
+	series, err := s.store.Series(window, seriesStep(window))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	storms, err := s.store.TopBlocked(window, 15)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	hourly, err := s.store.HourlyProfile(window)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"window":       window.String(),
+		"series":       orEmpty(series),
+		"retry_storms": orEmpty(storms),
+		"hourly":       orEmpty(hourly),
+	})
 }
 
 // handleExport downloads the window's data as a file: format=csv gives the daily

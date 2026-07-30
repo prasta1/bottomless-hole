@@ -94,6 +94,19 @@ export interface TrackersResponse {
   companies: TrackerCompany[];
 }
 
+export interface HourBucket {
+  hour: number; // 0-23, local time on the daemon's machine
+  total: number;
+  blocked: number;
+}
+
+export interface InsightsResponse {
+  window: string;
+  series: Bucket[]; // daily buckets (rollup-backed for long windows)
+  retry_storms: TopEntry[]; // blocked domains ranked by re-query volume
+  hourly: HourBucket[]; // raw-log only, so capped at raw retention
+}
+
 export interface SourceStatus {
   name: string;
   url: string;
@@ -146,6 +159,8 @@ export const api = {
     (await get<NewDomain[] | null>(
       `/api/new-domains?days=${days}&limit=${limit}`
     )) ?? [],
+  insights: (window = "720h") =>
+    get<InsightsResponse>(`/api/insights?window=${window}`),
   // Direct download URL for the export endpoint (CSV daily series or JSON report).
   exportUrl: (format: "csv" | "json", window = "720h") =>
     `${BASE}/api/export?format=${format}&window=${window}`,

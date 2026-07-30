@@ -10,6 +10,7 @@
   --muted: #656d76;
   --accent: #1a7f37;
   --danger: #cf222e;
+  --warn: #9a6700;
   --chart-bar: #afb8c1;
   --shadow: rgba(31, 35, 40, 0.15);
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
@@ -24,6 +25,7 @@
     --muted: #8b949e;
     --accent: #2ea043;
     --danger: #f85149;
+    --warn: #d29922;
     --chart-bar: #30363d;
     --shadow: rgba(0, 0, 0, 0.5);
   }
@@ -69,6 +71,16 @@ h2 { font-size: 15px; margin: 0 0 12px; }
   background: rgba(248, 81, 73, 0.12);
   border: 1px solid var(--danger);
   color: var(--danger);
+  padding: 10px 14px;
+  border-radius: 6px;
+  margin-bottom: 16px;
+}
+
+
+.banner.warn {
+  background: rgba(210, 153, 34, 0.12);
+  border: 1px solid var(--warn);
+  color: var(--warn);
   padding: 10px 14px;
   border-radius: 6px;
   margin-bottom: 16px;
@@ -240,3 +252,10 @@ footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 2
 .company-row { align-items: baseline; }
 .company-name { font-weight: 600; }
 .company-domains { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+
+/* Insights panel: gap days flagged amber, subsection headings, hourly rhythm. */
+.insights .subhead { font-size: 13px; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
+.insights .muted { color: var(--muted); font-size: 13px; }
+.gap-note { color: var(--warn); font-size: 13px; margin: 10px 0 0; }
+.bar.total.gap { background: var(--warn); opacity: 0.55; }
+.bars.hours { height: 80px; margin-top: 4px; }

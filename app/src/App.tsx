@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   api,
   Status,
@@ -15,6 +16,7 @@ import {
   TrackersResponse,
 } from "./api";
 import { PrivacyScoreCard, WhoIsWatchingPanel } from "./WhoIsWatching";
+import { InsightsPanel } from "./Insights";
 
 /** Turn an ISO 3166-1 alpha-2 country code (e.g. "US") into its flag emoji. */
 function flagEmoji(code?: string): string {
@@ -139,6 +141,17 @@ export default function App() {
     };
   }, []);
 
+  // Menubar-only mode: auto-hide the window when it loses focus.
+  useEffect(() => {
+    const appWindow = getCurrentWindow();
+    const unlisten = appWindow.onFocusChanged(({ payload: focused }) => {
+      if (!focused) {
+        appWindow.hide();
+      }
+    });
+    return () => { unlisten.then((fn) => fn()); };
+  }, []);
+
   return (
     <div className="app">
       <header>
@@ -168,6 +181,16 @@ export default function App() {
 
       {error && <div className="banner error">{error}</div>}
 
+      {/* The daemon can run with an empty blocklist (restart while source
+          fetches are failing) and silently block nothing — surface it app-wide. */}
+      {status && !status.paused && status.blocked_domain_count === 0 && (
+        <div className="banner warn">
+          ⚠️ Blocking inactive — the blocklist is empty. DNS resolves normally
+          but nothing is being blocked. Check the Blocklists panel and run
+          “Update now”.
+        </div>
+      )}
+
       <section className="cards cards-primary">
         <PrivacyScoreCard data={trackers ?? undefined} />
         <Card
@@ -193,6 +216,13 @@ export default function App() {
       {stats && stats.series.length > 0 && (
         <MiniChart series={stats.series} range={range} />
       )}
+
+      <InsightsPanel
+        range={range}
+        rangeLabel={rangeLabel}
+        onSelect={setSelected}
+        onContext={openContext}
+      />
 
       <div className="grid">
         <TopList
