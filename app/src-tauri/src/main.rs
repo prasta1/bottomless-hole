@@ -7,8 +7,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::{
+    include_image,
     menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
-    Emitter,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager,
 };
 
 /// Build the standard macOS menu bar. Without this, Tauri v2 ships no menu at all —
@@ -93,6 +95,76 @@ fn main() {
                 }
                 _ => {}
             }
+        })
+        .setup(|app| {
+            // Hide from Dock and Cmd+Tab on macOS — this is a menubar-only app.
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::ActivationPolicy;
+                app.set_activation_policy(ActivationPolicy::Accessory);
+            }
+
+            // Build the tray context menu.
+            let show_i = tauri::menu::MenuItem::with_id(
+                app.handle(),
+                "tray:show",
+                "Show Dashboard",
+                true,
+                None::<&str>,
+            )?;
+            let quit_i = tauri::menu::MenuItem::with_id(
+                app.handle(),
+                "tray:quit",
+                "Quit",
+                true,
+                None::<&str>,
+            )?;
+            let tray_menu = tauri::menu::Menu::with_items(
+                app.handle(),
+                &[&show_i, &tauri::menu::PredefinedMenuItem::separator(app.handle())?, &quit_i],
+            )?;
+
+            // Create the tray icon. Use a small PNG embedded at compile time.
+            let tray_icon = include_image!("icons/32x32.png");
+            let _tray = TrayIconBuilder::with_id("main-tray")
+                .icon(tray_icon)
+                .icon_as_template(true)
+                .menu(&tray_menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "tray:show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.center();
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "tray:quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(window) = app.get_webview_window("main") {
+                            if window.is_visible().unwrap_or(false) {
+                                let _ = window.hide();
+                            } else {
+                                let _ = window.center();
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                            }
+                        }
+                    }
+                })
+                .build(app.handle())?;
+
+            Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running BottomlessHole");
