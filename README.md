@@ -4,6 +4,10 @@ A local, **undetectable ad sinkhole for macOS** — think Pi-hole, but running e
 on your own MacBook and protecting *every* app (Safari, Chrome, Firefox, Electron apps,
 native app telemetry — the whole OS), not just one browser.
 
+**For** Mac users who want Pi-hole-style blocking without a Raspberry Pi or a browser
+extension. **Install:** there's no prebuilt download yet, so build from source in a few
+commands (Go 1.24+, Node, Rust): see [Install as a background service](#install-as-a-background-service-recommended).
+
 Ads and trackers are blocked at the **DNS layer**, so the ad host never even resolves
 to an IP. Nothing is injected into web pages, so there's no extension fingerprint for
 anti-adblock scripts to detect — blocked hosts simply look like ordinary network
@@ -114,7 +118,7 @@ IP-to-country data is © [DB-IP](https://db-ip.com), licensed under
 
 Beyond blocking, BottomlessHole attributes domains to the **companies** behind
 them (via an embedded [DuckDuckGo Tracker Radar](https://github.com/duckduckgo/tracker-radar)
-dataset, Apache-2.0). The dashboard shows:
+dataset, CC BY-NC-SA 4.0; see [License](#license)). The dashboard shows:
 
 - a **"Who's Watching You"** panel — the companies profiling this machine, ranked;
 - **company/category badges** on the top-blocked and query-log lists;
@@ -132,3 +136,18 @@ domains simply show no badge.
 Early scaffold. The Go core compiles and runs a working DNS sinkhole with metrics and an
 HTTP API; the Tauri app provides the dashboard shell. See `ARCHITECTURE.md` for the
 roadmap and the `TODO`s throughout the code.
+
+## License
+
+The code is MIT. See [LICENSE](LICENSE).
+
+Two datasets are under their own licenses, not MIT:
+
+- **Tracker attribution data** (`core/internal/tracker/tracker_db.json`). When regenerated
+  with `scripts/build-tracker-db.sh`, it is derived from
+  [DuckDuckGo Tracker Radar](https://github.com/duckduckgo/tracker-radar), © Duck Duck Go, Inc.,
+  licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). That
+  allows non-commercial use only and requires sharing derivatives under the same license.
+  It is embedded in any daemon binary built after regenerating.
+- **IP-to-country data**, fetched at your request by `scripts/fetch-geoip.sh` and not stored
+  in this repo: © [DB-IP](https://db-ip.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
